@@ -2,7 +2,7 @@
 //!
 //! A non-fungible token contract for EOSIO/WAX. Demonstrates:
 //! - Multiple tables (collections + assets)
-//! - Auto-incrementing IDs via a config singleton
+//! - Auto-incrementing IDs via `available_primary_key()`
 //! - Authorization patterns (contract auth vs user auth)
 //! - `PrimaryTable` CRUD operations
 //!
@@ -20,19 +20,6 @@ use eosio_contract::*;
 // ————————————————————————————————————————————
 // Tables
 // ————————————————————————————————————————————
-
-/// Global config — stores the next available asset ID.
-#[derive(Pack, Unpack)]
-pub struct Config {
-    pub key: u64,
-    pub next_asset_id: u64,
-}
-
-impl TableRow for Config {
-    fn primary_key(&self) -> u64 {
-        self.key
-    }
-}
 
 /// A collection of NFTs. Created by the contract account.
 #[derive(Pack, Unpack)]
@@ -53,10 +40,11 @@ impl TableRow for Collection {
     }
 }
 
-/// A single NFT asset.
+/// A single NFT asset. Stored in a global table scoped by the contract,
+/// so `available_primary_key()` provides safe auto-incrementing IDs.
 #[derive(Pack, Unpack)]
-pub struct Asset {
-    /// Unique asset ID (the primary key).
+pub struct NftAsset {
+    /// Unique asset ID (the primary key, auto-incremented).
     pub asset_id: u64,
     /// Which collection this belongs to.
     pub collection_name: Name,
@@ -66,7 +54,7 @@ pub struct Asset {
     pub template_id: u64,
 }
 
-impl TableRow for Asset {
+impl TableRow for NftAsset {
     fn primary_key(&self) -> u64 {
         self.asset_id
     }
@@ -92,6 +80,14 @@ impl SimpleNft {
         }
     }
 
+    fn assets_table(&self) -> PrimaryTable<NftAsset> {
+        PrimaryTable::new(self.receiver, self.receiver, n!("assets"))
+    }
+
+    fn collections_table(&self) -> PrimaryTable<Collection> {
+        PrimaryTable::new(self.receiver, self.receiver, n!("collections"))
+    }
+
     /// Create a new NFT collection. Requires contract authority.
     #[eosio_action]
     pub fn createcol(
@@ -101,12 +97,9 @@ impl SimpleNft {
         max_supply: u64,
     ) {
         require_auth_name(self.receiver);
+        check(is_account_name(author), "author account does not exist");
 
-        let table = PrimaryTable::<Collection>::new(
-            self.receiver,
-            self.receiver,
-            n!("collections"),
-        );
+        let table = self.collections_table();
         check(
             !table.exists(collection_name.raw()),
             "collection already exists",
@@ -135,13 +128,10 @@ impl SimpleNft {
         template_id: u64,
     ) {
         require_auth_name(authorized_minter);
+        check(is_account_name(new_owner), "new_owner account does not exist");
 
         // Verify collection exists and minter is the author
-        let col_table = PrimaryTable::<Collection>::new(
-            self.receiver,
-            self.receiver,
-            n!("collections"),
-        );
+        let col_table = self.collections_table();
         let col = col_table.find(collection_name.raw());
         check(col.is_some(), "collection does not exist");
         let mut col = col.unwrap();
@@ -154,36 +144,11 @@ impl SimpleNft {
             );
         }
 
-        // Get next asset ID from config
-        let config_table = PrimaryTable::<Config>::new(
-            self.receiver,
-            self.receiver,
-            n!("config"),
-        );
-        let asset_id = match config_table.find(0) {
-            Some(mut cfg) => {
-                let id = cfg.next_asset_id;
-                cfg.next_asset_id += 1;
-                config_table.modify(self.receiver, &cfg);
-                id
-            }
-            None => {
-                let cfg = Config {
-                    key: 0,
-                    next_asset_id: 2,
-                };
-                config_table.emplace(self.receiver, &cfg);
-                1 // first asset ID
-            }
-        };
+        // Get next asset ID using available_primary_key — safe auto-increment
+        let asset_table = self.assets_table();
+        let asset_id = asset_table.available_primary_key();
 
-        // Create the asset (scoped by owner)
-        let asset_table = PrimaryTable::<Asset>::new(
-            self.receiver,
-            new_owner,
-            n!("assets"),
-        );
-        let nft = Asset {
+        let nft = NftAsset {
             asset_id,
             collection_name,
             owner: new_owner,
@@ -212,34 +177,18 @@ impl SimpleNft {
     ) {
         require_auth_name(from);
         check(from != to, "cannot transfer to self");
+        check(is_account_name(to), "to account does not exist");
 
-        // Find the asset in the sender's scope
-        let from_table = PrimaryTable::<Asset>::new(
-            self.receiver,
-            from,
-            n!("assets"),
-        );
-        let existing = from_table.find(asset_id);
-        check(existing.is_some(), "asset not found in your account");
-        let nft = existing.unwrap();
+        // Find the asset in the global table
+        let asset_table = self.assets_table();
+        let existing = asset_table.find(asset_id);
+        check(existing.is_some(), "asset not found");
+        let mut nft = existing.unwrap();
         check(nft.owner == from, "you do not own this asset");
 
-        // Remove from sender's table
-        from_table.erase(asset_id);
-
-        // Add to receiver's table
-        let to_table = PrimaryTable::<Asset>::new(
-            self.receiver,
-            to,
-            n!("assets"),
-        );
-        let new_nft = Asset {
-            asset_id: nft.asset_id,
-            collection_name: nft.collection_name,
-            owner: to,
-            template_id: nft.template_id,
-        };
-        to_table.emplace(from, &new_nft);
+        // Update owner in-place
+        nft.owner = to;
+        asset_table.modify(self.receiver, &nft);
 
         // Notify both parties
         unsafe {
@@ -253,17 +202,20 @@ impl SimpleNft {
     pub fn burn(&self, owner: Name, asset_id: u64) {
         require_auth_name(owner);
 
-        let table = PrimaryTable::<Asset>::new(
-            self.receiver,
-            owner,
-            n!("assets"),
-        );
-        let existing = table.find(asset_id);
+        let asset_table = self.assets_table();
+        let existing = asset_table.find(asset_id);
         check(existing.is_some(), "asset not found");
         let nft = existing.unwrap();
         check(nft.owner == owner, "you do not own this asset");
 
-        table.erase(asset_id);
+        // Update collection supply
+        let col_table = self.collections_table();
+        if let Some(mut col) = col_table.find(nft.collection_name.raw()) {
+            col.issued_supply -= 1;
+            col_table.modify(self.receiver, &col);
+        }
+
+        asset_table.erase(asset_id);
 
         print("Burned asset #");
         print_u64(asset_id);
