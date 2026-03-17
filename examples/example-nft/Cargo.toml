@@ -1,0 +1,14 @@
+[package]
+name = "example-nft"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Simple NFT contract for EOSIO/WAX — mint, transfer, and burn non-fungible tokens"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+eosio-contract = { path = "../../eosio-contract" }
+eosio-core = { path = "../../eosio-core" }
+eosio-macros = { path = "../../eosio-macros" }

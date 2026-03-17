@@ -1,0 +1,30 @@
+//! # eosio-core
+//!
+//! Core types and serialization primitives for EOSIO/WAX smart contracts.
+//!
+//! Provides `Name`, `Symbol`, `Asset`, `Checksum256`, and `Action` types,
+//! plus `Pack`/`Unpack` traits for EOSIO binary serialization.
+
+#![no_std]
+
+mod name;
+mod symbol;
+mod asset;
+mod checksum;
+mod action;
+mod serialize;
+mod intrinsics;
+mod print;
+mod time;
+mod table;
+
+pub use name::Name;
+pub use symbol::Symbol;
+pub use asset::Asset;
+pub use checksum::Checksum256;
+pub use action::{Action, PermissionLevel, InlineAction};
+pub use serialize::{Pack, Unpack, DataStream};
+pub use intrinsics::*;
+pub use print::*;
+pub use time::TimePoint;
+pub use table::{TableRow, PrimaryTable};

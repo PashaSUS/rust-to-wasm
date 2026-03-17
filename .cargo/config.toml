@@ -1,0 +1,16 @@
+[target.wasm32-unknown-unknown]
+rustflags = [
+    # Stack size for EOSIO contracts
+    "-C", "link-arg=-zstack-size=8192",
+    # No _start entry — EOSIO uses apply()
+    "-C", "link-arg=--no-entry",
+    # Only export apply() — hide all other symbols
+    "-C", "link-arg=--export=apply",
+    # Allow undefined symbols (EOSIO host intrinsics are resolved at runtime)
+    "-C", "link-arg=--allow-undefined",
+    # CRITICAL: Disable ALL post-MVP WASM features.
+    # EOSIO eos-vm only supports WebAssembly MVP.
+    # Without this, Rust emits sign-ext / bulk-memory / mutable-globals / etc.
+    # which cause "illegal instruction" on WAX/EOSIO chains.
+    "-C", "target-feature=-sign-ext,-bulk-memory,-mutable-globals,-nontrapping-fptoint,-reference-types,-multivalue",
+]

@@ -1,0 +1,23 @@
+[workspace]
+members = [
+    "eosio-core",
+    "eosio-macros",
+    "eosio-contract",
+    "eosio-cli",
+    "examples/example-token",
+    "examples/example-nft",
+    "examples/example-hello",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+overflow-checks = false

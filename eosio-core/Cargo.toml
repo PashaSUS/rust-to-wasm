@@ -1,0 +1,9 @@
+[package]
+name = "eosio-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Core types and serialization for EOSIO/WAX smart contracts in Rust"
+
+[lib]
+crate-type = ["rlib"]

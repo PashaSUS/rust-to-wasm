@@ -1,0 +1,103 @@
+{
+    "version": "eosio::abi/1.2",
+    "types": [],
+    "structs": [
+        {
+            "name": "createcol",
+            "base": "",
+            "fields": [
+                { "name": "collection_name", "type": "name" },
+                { "name": "author", "type": "name" },
+                { "name": "max_supply", "type": "uint64" }
+            ]
+        },
+        {
+            "name": "mint",
+            "base": "",
+            "fields": [
+                { "name": "authorized_minter", "type": "name" },
+                { "name": "collection_name", "type": "name" },
+                { "name": "new_owner", "type": "name" },
+                { "name": "template_id", "type": "uint64" }
+            ]
+        },
+        {
+            "name": "transfer",
+            "base": "",
+            "fields": [
+                { "name": "from", "type": "name" },
+                { "name": "to", "type": "name" },
+                { "name": "asset_id", "type": "uint64" }
+            ]
+        },
+        {
+            "name": "burn",
+            "base": "",
+            "fields": [
+                { "name": "owner", "type": "name" },
+                { "name": "asset_id", "type": "uint64" }
+            ]
+        },
+        {
+            "name": "config",
+            "base": "",
+            "fields": [
+                { "name": "key", "type": "uint64" },
+                { "name": "next_asset_id", "type": "uint64" }
+            ]
+        },
+        {
+            "name": "collection",
+            "base": "",
+            "fields": [
+                { "name": "collection_name", "type": "name" },
+                { "name": "author", "type": "name" },
+                { "name": "max_supply", "type": "uint64" },
+                { "name": "issued_supply", "type": "uint64" }
+            ]
+        },
+        {
+            "name": "asset",
+            "base": "",
+            "fields": [
+                { "name": "asset_id", "type": "uint64" },
+                { "name": "collection_name", "type": "name" },
+                { "name": "owner", "type": "name" },
+                { "name": "template_id", "type": "uint64" }
+            ]
+        }
+    ],
+    "actions": [
+        { "name": "createcol", "type": "createcol", "ricardian_contract": "" },
+        { "name": "mint",      "type": "mint",      "ricardian_contract": "" },
+        { "name": "transfer",  "type": "transfer",  "ricardian_contract": "" },
+        { "name": "burn",      "type": "burn",      "ricardian_contract": "" }
+    ],
+    "tables": [
+        {
+            "name": "config",
+            "type": "config",
+            "index_type": "i64",
+            "key_names": ["key"],
+            "key_types": ["uint64"]
+        },
+        {
+            "name": "collections",
+            "type": "collection",
+            "index_type": "i64",
+            "key_names": ["collection_name"],
+            "key_types": ["name"]
+        },
+        {
+            "name": "assets",
+            "type": "asset",
+            "index_type": "i64",
+            "key_names": ["asset_id"],
+            "key_types": ["uint64"]
+        }
+    ],
+    "ricardian_clauses": [],
+    "error_messages": [],
+    "abi_extensions": [],
+    "variants": []
+}
