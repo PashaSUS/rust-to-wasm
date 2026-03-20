@@ -22,9 +22,10 @@ use eosio_contract::*;
 // ————————————————————————————————————————————
 
 /// A collection of NFTs. Created by the contract account.
-#[derive(Pack, Unpack)]
+#[derive(Pack, Unpack, TableRow)]
 pub struct Collection {
     /// Collection name (also the primary key).
+    #[primary]
     pub collection_name: Name,
     /// Who can mint into this collection.
     pub author: Name,
@@ -34,30 +35,25 @@ pub struct Collection {
     pub issued_supply: u64,
 }
 
-impl TableRow for Collection {
-    fn primary_key(&self) -> u64 {
-        self.collection_name.raw()
-    }
-}
-
 /// A single NFT asset. Stored in a global table scoped by the contract,
 /// so `available_primary_key()` provides safe auto-incrementing IDs.
-#[derive(Pack, Unpack)]
+///
+/// Secondary indexes:
+/// - Index 0: `owner` (idx64) — find all NFTs owned by an account
+/// - Index 1: `collection_name` (idx64) — find all NFTs in a collection
+#[derive(Pack, Unpack, TableRow)]
 pub struct NftAsset {
     /// Unique asset ID (the primary key, auto-incremented).
+    #[primary]
     pub asset_id: u64,
     /// Which collection this belongs to.
+    #[secondary]
     pub collection_name: Name,
     /// Current owner.
+    #[secondary]
     pub owner: Name,
     /// A numeric template or category ID.
     pub template_id: u64,
-}
-
-impl TableRow for NftAsset {
-    fn primary_key(&self) -> u64 {
-        self.asset_id
-    }
 }
 
 // ————————————————————————————————————————————
@@ -215,7 +211,7 @@ impl SimpleNft {
             col_table.modify(self.receiver, &col);
         }
 
-        asset_table.erase(asset_id);
+        asset_table.erase_row(&nft);
 
         print("Burned asset #");
         print_u64(asset_id);

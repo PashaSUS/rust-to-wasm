@@ -92,7 +92,26 @@ pub fn derive_unpack(input: TokenStream) -> TokenStream {
 /// The field must be `u64` or a type with a `.raw() -> u64` method (like `Name`).
 ///
 /// Optionally annotate a field with `#[primary]` to choose a different primary key field.
-#[proc_macro_derive(TableRow, attributes(primary))]
+/// Annotate fields with `#[secondary]` to create secondary indexes for those fields.
+///
+/// # Example
+/// ```ignore
+/// #[derive(Pack, Unpack, TableRow)]
+/// pub struct NftAsset {
+///     #[primary]
+///     pub asset_id: u64,
+///     #[secondary]
+///     pub owner: Name,       // secondary index 0 (idx64)
+///     #[secondary]
+///     pub collection: Name,  // secondary index 1 (idx64)
+///     pub data: u64,
+/// }
+///
+/// // Then query by secondary:
+/// let table = PrimaryTable::<NftAsset>::new(code, scope, n!("assets"));
+/// let row = table.find_by_secondary(0, SecondaryKind::Idx64, &SecondaryValue::U64(owner.raw()));
+/// ```
+#[proc_macro_derive(TableRow, attributes(primary, secondary))]
 pub fn derive_table_row(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
     let name = &input.ident;
@@ -116,18 +135,40 @@ pub fn derive_table_row(input: TokenStream) -> TokenStream {
     let pk_ident = &pk_field.ident;
     let pk_ty = &pk_field.ty;
 
-    // Check if the type is u64 directly
-    let is_u64 = if let syn::Type::Path(tp) = pk_ty {
-        tp.path.is_ident("u64")
-    } else {
-        false
-    };
+    let pk_expr = make_u64_expr(pk_ident.as_ref().unwrap(), pk_ty);
 
-    let pk_expr = if is_u64 {
-        quote! { self.#pk_ident }
+    // Collect secondary index fields in order
+    let secondary_fields: Vec<_> = fields
+        .iter()
+        .filter(|f| f.attrs.iter().any(|a| a.path().is_ident("secondary")))
+        .collect();
+
+    let num_sec = secondary_fields.len();
+
+    let secondary_arms: Vec<_> = secondary_fields
+        .iter()
+        .enumerate()
+        .map(|(i, f)| {
+            let ident = f.ident.as_ref().unwrap();
+            let ty = &f.ty;
+            let sec_expr = make_secondary_expr(ident, ty);
+            quote! { #i => #sec_expr, }
+        })
+        .collect();
+
+    let secondary_key_fn = if num_sec > 0 {
+        quote! {
+            fn num_secondary_indexes() -> usize { #num_sec }
+
+            fn secondary_key(&self, index: usize) -> eosio_core::SecondaryValue {
+                match index {
+                    #(#secondary_arms)*
+                    _ => eosio_core::SecondaryValue::U64(0),
+                }
+            }
+        }
     } else {
-        // Assume it has a `.raw()` method (like Name, Symbol)
-        quote! { self.#pk_ident.raw() }
+        quote! {}
     };
 
     let expanded = quote! {
@@ -135,10 +176,46 @@ pub fn derive_table_row(input: TokenStream) -> TokenStream {
             fn primary_key(&self) -> u64 {
                 #pk_expr
             }
+            #secondary_key_fn
         }
     };
 
     TokenStream::from(expanded)
+}
+
+/// Helper: generate a u64 expression from a field for primary keys.
+fn make_u64_expr(ident: &syn::Ident, ty: &syn::Type) -> proc_macro2::TokenStream {
+    let is_u64 = if let syn::Type::Path(tp) = ty {
+        tp.path.is_ident("u64")
+    } else {
+        false
+    };
+
+    if is_u64 {
+        quote! { self.#ident }
+    } else {
+        // Assume it has a `.raw()` method (like Name, Symbol)
+        quote! { self.#ident.raw() }
+    }
+}
+
+/// Helper: generate a SecondaryValue expression for a secondary index field.
+fn make_secondary_expr(ident: &syn::Ident, ty: &syn::Type) -> proc_macro2::TokenStream {
+    let type_name = if let syn::Type::Path(tp) = ty {
+        tp.path.segments.last().map(|s| s.ident.to_string())
+    } else {
+        None
+    };
+
+    match type_name.as_deref() {
+        Some("u64") => quote! { eosio_core::SecondaryValue::U64(self.#ident) },
+        Some("u128") => quote! { eosio_core::SecondaryValue::U128(self.#ident) },
+        Some("i64") => quote! { eosio_core::SecondaryValue::U64(self.#ident as u64) },
+        Some("Name") => quote! { eosio_core::SecondaryValue::U64(self.#ident.raw()) },
+        Some("Symbol") => quote! { eosio_core::SecondaryValue::U64(self.#ident.raw()) },
+        // Default: assume .raw() -> u64
+        _ => quote! { eosio_core::SecondaryValue::U64(self.#ident.raw()) },
+    }
 }
 
 /// Attribute macro for contract `impl` blocks. Generates the WASM `apply` entry point

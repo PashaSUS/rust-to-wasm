@@ -35,6 +35,42 @@ extern "C" {
     pub fn db_next_i64(iterator: i32, primary: *mut u64) -> i32;
     pub fn db_previous_i64(iterator: i32, primary: *mut u64) -> i32;
 
+    // —— Secondary Index: idx64 (u64 secondary keys) ——
+    pub fn db_idx64_store(scope: u64, table: u64, payer: u64, id: u64, secondary: *const u64) -> i32;
+    pub fn db_idx64_update(iterator: i32, payer: u64, secondary: *const u64);
+    pub fn db_idx64_remove(iterator: i32);
+    pub fn db_idx64_find_secondary(code: u64, scope: u64, table: u64, secondary: *const u64, primary: *mut u64) -> i32;
+    pub fn db_idx64_find_primary(code: u64, scope: u64, table: u64, secondary: *mut u64, primary: u64) -> i32;
+    pub fn db_idx64_lowerbound(code: u64, scope: u64, table: u64, secondary: *mut u64, primary: *mut u64) -> i32;
+    pub fn db_idx64_upperbound(code: u64, scope: u64, table: u64, secondary: *mut u64, primary: *mut u64) -> i32;
+    pub fn db_idx64_end(code: u64, scope: u64, table: u64) -> i32;
+    pub fn db_idx64_next(iterator: i32, primary: *mut u64) -> i32;
+    pub fn db_idx64_previous(iterator: i32, primary: *mut u64) -> i32;
+
+    // —— Secondary Index: idx128 (u128 secondary keys) ——
+    pub fn db_idx128_store(scope: u64, table: u64, payer: u64, id: u64, secondary: *const u128) -> i32;
+    pub fn db_idx128_update(iterator: i32, payer: u64, secondary: *const u128);
+    pub fn db_idx128_remove(iterator: i32);
+    pub fn db_idx128_find_secondary(code: u64, scope: u64, table: u64, secondary: *const u128, primary: *mut u64) -> i32;
+    pub fn db_idx128_find_primary(code: u64, scope: u64, table: u64, secondary: *mut u128, primary: u64) -> i32;
+    pub fn db_idx128_lowerbound(code: u64, scope: u64, table: u64, secondary: *mut u128, primary: *mut u64) -> i32;
+    pub fn db_idx128_upperbound(code: u64, scope: u64, table: u64, secondary: *mut u128, primary: *mut u64) -> i32;
+    pub fn db_idx128_end(code: u64, scope: u64, table: u64) -> i32;
+    pub fn db_idx128_next(iterator: i32, primary: *mut u64) -> i32;
+    pub fn db_idx128_previous(iterator: i32, primary: *mut u64) -> i32;
+
+    // —— Secondary Index: idx256 (256-bit / Checksum256 secondary keys) ——
+    pub fn db_idx256_store(scope: u64, table: u64, payer: u64, id: u64, data: *const u128, data_len: u32) -> i32;
+    pub fn db_idx256_update(iterator: i32, payer: u64, data: *const u128, data_len: u32);
+    pub fn db_idx256_remove(iterator: i32);
+    pub fn db_idx256_find_secondary(code: u64, scope: u64, table: u64, data: *const u128, data_len: u32, primary: *mut u64) -> i32;
+    pub fn db_idx256_find_primary(code: u64, scope: u64, table: u64, data: *mut u128, data_len: u32, primary: u64) -> i32;
+    pub fn db_idx256_lowerbound(code: u64, scope: u64, table: u64, data: *mut u128, data_len: u32, primary: *mut u64) -> i32;
+    pub fn db_idx256_upperbound(code: u64, scope: u64, table: u64, data: *mut u128, data_len: u32, primary: *mut u64) -> i32;
+    pub fn db_idx256_end(code: u64, scope: u64, table: u64) -> i32;
+    pub fn db_idx256_next(iterator: i32, primary: *mut u64) -> i32;
+    pub fn db_idx256_previous(iterator: i32, primary: *mut u64) -> i32;
+
     // —— Crypto API ——
     pub fn assert_sha256(data: *const u8, length: u32, hash: *const u8);
     pub fn assert_sha1(data: *const u8, length: u32, hash: *const u8);

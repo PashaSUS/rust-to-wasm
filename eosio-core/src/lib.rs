@@ -27,4 +27,4 @@ pub use serialize::{Pack, Unpack, DataStream};
 pub use intrinsics::*;
 pub use print::*;
 pub use time::TimePoint;
-pub use table::{TableRow, PrimaryTable};
+pub use table::{TableRow, PrimaryTable, SecondaryIndex, SecondaryKind, SecondaryValue, SecondaryResult};
