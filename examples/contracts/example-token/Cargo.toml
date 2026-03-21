@@ -9,6 +9,6 @@ description = "Example EOSIO/WAX token contract written in Rust"
 crate-type = ["cdylib"]
 
 [dependencies]
-eosio-contract = { path = "../../eosio-contract" }
-eosio-core = { path = "../../eosio-core" }
-eosio-macros = { path = "../../eosio-macros" }
+eosio-contract = { path = "../../../eosio-contract" }
+eosio-core = { path = "../../../eosio-core" }
+eosio-macros = { path = "../../../eosio-macros" }

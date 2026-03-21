@@ -9,6 +9,6 @@ description = "Minimal hello-world EOSIO/WAX contract — shows contract setup, 
 crate-type = ["cdylib"]
 
 [dependencies]
-eosio-contract = { path = "../../eosio-contract" }
-eosio-core = { path = "../../eosio-core" }
-eosio-macros = { path = "../../eosio-macros" }
+eosio-contract = { path = "../../../eosio-contract" }
+eosio-core = { path = "../../../eosio-core" }
+eosio-macros = { path = "../../../eosio-macros" }

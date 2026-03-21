@@ -3,10 +3,15 @@ members = [
     "eosio-core",
     "eosio-macros",
     "eosio-contract",
+    "eosio-abi",
+    "eosio-signer",
     "eosio-cli",
-    "examples/example-token",
-    "examples/example-nft",
-    "examples/example-hello",
+    "examples/contracts/example-token",
+    "examples/contracts/example-nft",
+    "examples/contracts/example-hello",
+    "examples/signer/sign-transfer",
+    "examples/signer/get-table-rows",
+    "examples/signer/custom-action",
 ]
 resolver = "2"
 

@@ -1,0 +1,14 @@
+[package]
+name = "get-table-rows"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Example: read table rows from chain using eosio-signer API client"
+
+[[bin]]
+name = "get-table-rows"
+path = "src/main.rs"
+
+[dependencies]
+eosio-signer = { path = "../../../eosio-signer" }
+serde_json = "1"

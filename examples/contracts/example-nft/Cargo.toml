@@ -9,6 +9,6 @@ description = "Simple NFT contract for EOSIO/WAX — mint, transfer, and burn no
 crate-type = ["cdylib"]
 
 [dependencies]
-eosio-contract = { path = "../../eosio-contract" }
-eosio-core = { path = "../../eosio-core" }
-eosio-macros = { path = "../../eosio-macros" }
+eosio-contract = { path = "../../../eosio-contract" }
+eosio-core = { path = "../../../eosio-core" }
+eosio-macros = { path = "../../../eosio-macros" }

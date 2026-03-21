@@ -1,0 +1,15 @@
+[package]
+name = "custom-action"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Example: build and sign a custom contract action using eosio-signer + eosio-abi"
+
+[[bin]]
+name = "custom-action"
+path = "src/main.rs"
+
+[dependencies]
+eosio-signer = { path = "../../../eosio-signer" }
+eosio-abi = { path = "../../../eosio-abi" }
+serde_json = "1"
