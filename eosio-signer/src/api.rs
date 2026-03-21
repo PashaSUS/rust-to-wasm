@@ -151,11 +151,21 @@ impl ChainApi {
                     .get("error")
                     .and_then(|e| e.get("details"))
                     .and_then(|d| d.as_array())
-                    .and_then(|a| a.first())
-                    .and_then(|d| d.get("message"))
-                    .and_then(|m| m.as_str())
-                    .unwrap_or("unknown error");
-                return Err(SignerError::ChainError(format!("code {}: {}", code, msg)));
+                    .map(|details| {
+                        details.iter()
+                            .filter_map(|d| d.get("message").and_then(|m| m.as_str()))
+                            .collect::<Vec<_>>()
+                            .join("; ")
+                    })
+                    .unwrap_or_else(|| "unknown error".to_string());
+                let error_name = value
+                    .get("error")
+                    .and_then(|e| e.get("what"))
+                    .and_then(|w| w.as_str())
+                    .unwrap_or("");
+                return Err(SignerError::ChainError(format!(
+                    "code {}: {} [{}]", code, msg, error_name
+                )));
             }
         }
 

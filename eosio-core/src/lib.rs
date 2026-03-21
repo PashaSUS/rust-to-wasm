@@ -17,6 +17,7 @@ mod intrinsics;
 mod print;
 mod time;
 mod table;
+mod eosio_string;
 
 pub use name::Name;
 pub use symbol::Symbol;
@@ -28,3 +29,4 @@ pub use intrinsics::*;
 pub use print::*;
 pub use time::TimePoint;
 pub use table::{TableRow, PrimaryTable, SecondaryIndex, SecondaryKind, SecondaryValue, SecondaryResult};
+pub use eosio_string::EosioString;

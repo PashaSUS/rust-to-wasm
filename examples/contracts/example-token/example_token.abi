@@ -16,7 +16,7 @@
             "fields": [
                 { "name": "to", "type": "name" },
                 { "name": "quantity", "type": "asset" },
-                { "name": "memo", "type": "name" }
+                { "name": "memo", "type": "string" }
             ]
         },
         {
@@ -26,7 +26,7 @@
                 { "name": "from", "type": "name" },
                 { "name": "to", "type": "name" },
                 { "name": "quantity", "type": "asset" },
-                { "name": "memo", "type": "name" }
+                { "name": "memo", "type": "string" }
             ]
         },
         {
@@ -34,7 +34,7 @@
             "base": "",
             "fields": [
                 { "name": "quantity", "type": "asset" },
-                { "name": "memo", "type": "name" }
+                { "name": "memo", "type": "string" }
             ]
         },
         {

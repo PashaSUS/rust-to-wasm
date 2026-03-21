@@ -97,7 +97,10 @@ impl Token {
         check(maximum_supply.amount > 0, "max-supply must be positive");
 
         let stat = self.stat_table();
-        check(!stat.exists(sym.code_raw()), "token with symbol already exists");
+        check(
+            !stat.exists(sym.code_raw()),
+            "token with symbol already exists",
+        );
 
         let row = CurrencyStat {
             supply: Asset::new(0, sym),
@@ -114,7 +117,7 @@ impl Token {
 
     /// Issue `quantity` tokens to `to`. Must be authorized by the token issuer.
     #[eosio_action]
-    pub fn issue(&self, to: Name, quantity: Asset, _memo: Name) {
+    pub fn issue(&self, to: Name, quantity: Asset, _memo: EosioString) {
         check(is_account_name(to), "to account does not exist");
 
         let sym = quantity.symbol;
@@ -123,12 +126,18 @@ impl Token {
 
         let stat = self.stat_table();
         let existing = stat.find(sym.code_raw());
-        check(existing.is_some(), "token with symbol does not exist, create it first");
+        check(
+            existing.is_some(),
+            "token with symbol does not exist, create it first",
+        );
 
         let mut st = existing.unwrap();
         require_auth_name(st.issuer);
 
-        check(quantity.amount <= st.max_supply.amount - st.supply.amount, "quantity exceeds available supply");
+        check(
+            quantity.amount <= st.max_supply.amount - st.supply.amount,
+            "quantity exceeds available supply",
+        );
 
         st.supply.amount += quantity.amount;
         stat.modify(self.get_self(), &st);
@@ -148,7 +157,7 @@ impl Token {
 
     /// Transfer tokens between accounts.
     #[eosio_action]
-    pub fn transfer(&self, from: Name, to: Name, quantity: Asset, _memo: Name) {
+    pub fn transfer(&self, from: Name, to: Name, quantity: Asset, _memo: EosioString) {
         check(from != to, "cannot transfer to self");
         require_auth_name(from);
         check(is_account_name(to), "to account does not exist");
@@ -158,7 +167,10 @@ impl Token {
 
         let sym = quantity.symbol;
         let stat = self.stat_table();
-        check(stat.exists(sym.code_raw()), "token with symbol does not exist");
+        check(
+            stat.exists(sym.code_raw()),
+            "token with symbol does not exist",
+        );
 
         // Notify both parties
         unsafe {
@@ -172,7 +184,7 @@ impl Token {
 
     /// Retire (burn) tokens — reduces supply.
     #[eosio_action]
-    pub fn retire(&self, quantity: Asset, _memo: Name) {
+    pub fn retire(&self, quantity: Asset, _memo: EosioString) {
         let sym = quantity.symbol;
         check(quantity.is_valid(), "invalid quantity");
         check(quantity.amount > 0, "must retire positive quantity");
@@ -216,7 +228,10 @@ impl Token {
         let existing = accounts.find(symbol.code_raw());
         check(existing.is_some(), "balance row not found");
         let acct = existing.unwrap();
-        check(acct.balance.amount == 0, "cannot close: balance is not zero");
+        check(
+            acct.balance.amount == 0,
+            "cannot close: balance is not zero",
+        );
         accounts.erase(symbol.code_raw());
     }
 }
@@ -245,9 +260,7 @@ impl Token {
                 accounts.modify(ram_payer, &acct);
             }
             None => {
-                let row = Account {
-                    balance: value,
-                };
+                let row = Account { balance: value };
                 accounts.emplace(ram_payer, &row);
             }
         }

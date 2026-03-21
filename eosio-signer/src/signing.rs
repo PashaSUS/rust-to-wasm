@@ -1,6 +1,5 @@
-#[allow(unused_imports)]
-use k256::ecdsa::signature::hazmat::PrehashSigner;
-use k256::ecdsa::{Signature, RecoveryId};
+use k256::ecdsa::{Signature, RecoveryId, VerifyingKey};
+use k256::ecdsa::hazmat::SignPrimitive;
 use sha2::{Sha256, Digest};
 use ripemd::Ripemd160;
 
@@ -38,31 +37,83 @@ pub fn sign_bytes(
     let digest: [u8; 32] = hasher.finalize().into();
 
     // Sign with canonical recovery
-    let (sig, recid) = sign_compact_recoverable(private_key, &digest)?;
+    let (sig, recid) = sign_canonical(private_key, &digest)?;
 
     // Encode as EOSIO SIG_K1_ format
     let sig_string = encode_signature_k1(&sig, recid);
     Ok(sig_string)
 }
 
-/// Sign a digest with the private key, returning (compact signature, recovery ID).
+/// Check if a signature meets EOSIO's `is_canonical` requirements.
 ///
-/// EOSIO requires "canonical" signatures where S is in the lower half of the curve order.
-/// k256 already normalizes S by default.
-fn sign_compact_recoverable(
+/// Compact layout: `[R (32 bytes), S (32 bytes)]`
+///
+/// Both R and S must be positive (high bit clear) and must not carry
+/// an unnecessary leading zero byte.
+fn is_canonical(sig_bytes: &[u8; 64]) -> bool {
+    let r = &sig_bytes[0..32];
+    let s = &sig_bytes[32..64];
+
+    (r[0] & 0x80) == 0               // R is positive
+        && !(r[0] == 0 && (r[1] & 0x80) == 0)   // R not over-padded
+        && (s[0] & 0x80) == 0               // S is positive
+        && !(s[0] == 0 && (s[1] & 0x80) == 0)   // S not over-padded
+}
+
+/// Find the correct recovery ID by trial — try all 4 IDs and pick the one
+/// that recovers to our public key. This matches the eos-sharp approach and
+/// avoids relying on the library's recovery ID after S-normalization.
+fn find_recovery_id(
+    signature: &Signature,
+    digest: &[u8; 32],
+    expected_pub: &VerifyingKey,
+) -> Option<u8> {
+    for id in 0u8..4 {
+        if let Some(recid) = RecoveryId::from_byte(id) {
+            if let Ok(recovered) = VerifyingKey::recover_from_prehash(digest, signature, recid) {
+                if &recovered == expected_pub {
+                    return Some(id);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Sign a digest, retrying with different RFC 6979 additional data until
+/// the result passes EOSIO's `is_canonical` check.
+fn sign_canonical(
     private_key: &PrivateKey,
     digest: &[u8; 32],
 ) -> Result<([u8; 64], u8), crate::SignerError> {
     let signing_key = private_key.signing_key();
+    let expected_pub = signing_key.verifying_key();
+    let scalar = signing_key.as_nonzero_scalar();
+    let z = k256::FieldBytes::from(*digest);
 
-    let (signature, recid): (Signature, RecoveryId) = signing_key
-        .sign_prehash_recoverable(digest)
-        .map_err(|e| crate::SignerError::SigningError(format!("ECDSA sign failed: {}", e)))?;
+    for nonce in 0u32..256 {
+        let ad = nonce.to_le_bytes();
+        let ad_slice: &[u8] = if nonce == 0 { &[] } else { &ad };
 
-    let sig_bytes: [u8; 64] = signature.to_bytes().into();
-    let recid_byte = recid.to_byte();
+        let (signature, _): (Signature, Option<RecoveryId>) = scalar
+            .try_sign_prehashed_rfc6979::<Sha256>(&z, ad_slice)
+            .map_err(|e| crate::SignerError::SigningError(format!("ECDSA sign failed: {}", e)))?;
 
-    Ok((sig_bytes, recid_byte))
+        let sig_bytes: [u8; 64] = signature.to_bytes().into();
+
+        if !is_canonical(&sig_bytes) {
+            continue;
+        }
+
+        // Find the correct recovery ID by actually recovering the public key
+        if let Some(recid) = find_recovery_id(&signature, digest, expected_pub) {
+            return Ok((sig_bytes, recid));
+        }
+    }
+
+    Err(crate::SignerError::SigningError(
+        "failed to produce canonical signature after 256 attempts".into(),
+    ))
 }
 
 /// Encode a signature as `SIG_K1_...` (base58 with RIPEMD160 checksum).

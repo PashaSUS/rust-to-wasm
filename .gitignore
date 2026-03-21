@@ -2,3 +2,6 @@
 **/*.rs.bk
 Cargo.lock
 *.wasm.bak
+
+# Signer config contains private keys — never commit
+examples/signer/config.json
