@@ -12,8 +12,15 @@ impl TimePoint {
         Self(crate::now())
     }
 
+    /// Integer division — returns whole seconds (truncates sub-second microseconds).
     pub const fn as_seconds(&self) -> u64 {
         self.0 / 1_000_000
+    }
+}
+
+impl core::fmt::Debug for TimePoint {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "TimePoint({}us)", self.0)
     }
 }
 

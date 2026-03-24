@@ -80,6 +80,7 @@ impl Action {
         ds.write_bytes(self.data);
 
         let buf = ds.as_slice();
+        // SAFETY: buf points to a valid stack buffer that outlives the FFI call.
         unsafe {
             crate::intrinsics::send_inline(buf.as_ptr(), buf.len() as u32);
         }
@@ -122,9 +123,13 @@ impl InlineAction {
         self
     }
 
-    /// Add the contract's own active@eosio.code authorization (most common case).
-    pub fn auth_self_code(self, contract: Name) -> Self {
-        self.add_auth(PermissionLevel::new(contract, Name::from_str("active")))
+    /// Authorize as `contract@active` (the standard for inline actions).
+    ///
+    /// The contract account must have the `eosio.code` virtual permission
+    /// linked to `active` for this to work. See the `cleos set account
+    /// permission` command in the struct-level docs.
+    pub fn auth_self(self, contract: Name) -> Self {
+        self.add_auth(PermissionLevel::active(contract))
     }
 
     /// Pack a value into the action data.
@@ -151,6 +156,7 @@ impl InlineAction {
         ds.write_bytes(data_bytes);
 
         let buf = ds.as_slice();
+        // SAFETY: buf points to a valid stack buffer that outlives the FFI call.
         unsafe {
             crate::intrinsics::send_inline(buf.as_ptr(), buf.len() as u32);
         }

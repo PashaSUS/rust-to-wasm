@@ -90,8 +90,23 @@ pub struct NameBuf {
 
 impl NameBuf {
     pub fn as_str(&self) -> &str {
-        // SAFETY: we only write ASCII bytes
+        // SAFETY: `value_to_char` only returns ASCII bytes (b'.', b'1'..=b'5', b'a'..=b'z'),
+        // so the buffer is always valid UTF-8.
         unsafe { core::str::from_utf8_unchecked(&self.buf[..self.len]) }
+    }
+}
+
+impl core::fmt::Display for Name {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(self.to_str().as_str())
+    }
+}
+
+impl core::fmt::Debug for Name {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("Name(")?;
+        f.write_str(self.to_str().as_str())?;
+        f.write_str(")")
     }
 }
 

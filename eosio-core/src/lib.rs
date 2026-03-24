@@ -28,5 +28,5 @@ pub use serialize::{DataStream, Error as SerializeError, Pack, Result as Seriali
 pub use intrinsics::*;
 pub use print::*;
 pub use time::TimePoint;
-pub use table::{TableRow, PrimaryTable, SecondaryIndex, SecondaryKind, SecondaryValue, SecondaryResult};
 pub use eosio_string::EosioString;
+pub use table::{TableRow, PrimaryTable, SecondaryIndex, SecondaryKind, SecondaryValue, SecondaryResult};

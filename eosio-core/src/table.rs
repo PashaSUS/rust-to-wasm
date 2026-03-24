@@ -489,6 +489,7 @@ impl<T: TableRow> PrimaryTable<T> {
     }
 
     fn read_row(&self, itr: i32) -> Option<T> {
+        // SAFETY: db_get_i64 with null ptr + len=0 returns the row size without writing.
         let size = unsafe {
             crate::intrinsics::db_get_i64(itr, core::ptr::null_mut(), 0)
         };
@@ -497,6 +498,7 @@ impl<T: TableRow> PrimaryTable<T> {
         }
         crate::check(size <= 1024, "table row too large");
         let mut buf = [0u8; 1024];
+        // SAFETY: buf is valid for `size` bytes (checked above), itr is a valid iterator.
         unsafe {
             crate::intrinsics::db_get_i64(itr, buf.as_mut_ptr(), size as u32);
         }

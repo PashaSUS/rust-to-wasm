@@ -11,7 +11,7 @@ extern crate proc_macro;
 
 use proc_macro::TokenStream;
 use quote::quote;
-use syn::{parse_macro_input, DeriveInput, Data, Fields, ItemImpl, ImplItem, FnArg, Pat, Meta};
+use syn::{parse_macro_input, DeriveInput, Data, Fields, ItemImpl, ImplItem, FnArg, Pat, LitStr};
 
 /// Derive `Pack` for a struct — packs each field in order.
 #[proc_macro_derive(Pack)]
@@ -23,9 +23,11 @@ pub fn derive_pack(input: TokenStream) -> TokenStream {
     let fields = match &input.data {
         Data::Struct(data) => match &data.fields {
             Fields::Named(fields) => &fields.named,
-            _ => panic!("Pack can only be derived for structs with named fields"),
+            _ => return syn::Error::new_spanned(name, "Pack can only be derived for structs with named fields")
+                .to_compile_error().into(),
         },
-        _ => panic!("Pack can only be derived for structs"),
+        _ => return syn::Error::new_spanned(name, "Pack can only be derived for structs")
+            .to_compile_error().into(),
     };
 
     let pack_stmts = fields.iter().map(|f| {
@@ -66,9 +68,11 @@ pub fn derive_unpack(input: TokenStream) -> TokenStream {
     let fields = match &input.data {
         Data::Struct(data) => match &data.fields {
             Fields::Named(fields) => &fields.named,
-            _ => panic!("Unpack can only be derived for structs with named fields"),
+            _ => return syn::Error::new_spanned(name, "Unpack can only be derived for structs with named fields")
+                .to_compile_error().into(),
         },
-        _ => panic!("Unpack can only be derived for structs"),
+        _ => return syn::Error::new_spanned(name, "Unpack can only be derived for structs")
+            .to_compile_error().into(),
     };
 
     let unpack_stmts = fields.iter().map(|f| {
@@ -122,9 +126,11 @@ pub fn derive_table_row(input: TokenStream) -> TokenStream {
     let fields = match &input.data {
         Data::Struct(data) => match &data.fields {
             Fields::Named(fields) => &fields.named,
-            _ => panic!("TableRow can only be derived for structs with named fields"),
+            _ => return syn::Error::new_spanned(name, "TableRow can only be derived for structs with named fields")
+                .to_compile_error().into(),
         },
-        _ => panic!("TableRow can only be derived for structs"),
+        _ => return syn::Error::new_spanned(name, "TableRow can only be derived for structs")
+            .to_compile_error().into(),
     };
 
     // Find the primary key field — either tagged #[primary] or the first field.
@@ -339,21 +345,21 @@ pub fn eosio_contract(_attr: TokenStream, item: TokenStream) -> TokenStream {
                     cleaned_items.push(ImplItem::Fn(clean_method));
                 } else if let Some(attr) = notify_attr {
                     // Parse #[eosio_notify("contract::action")]
-                    let notify_spec = match &attr.meta {
-                        Meta::List(list) => {
-                            let tokens = list.tokens.to_string();
-                            let tokens = tokens.trim_matches('"').to_string();
-                            tokens
-                        }
-                        _ => panic!("#[eosio_notify] requires format: #[eosio_notify(\"contract::action\")]"),
+                    let notify_spec: LitStr = match attr.parse_args() {
+                        Ok(lit) => lit,
+                        Err(err) => return err.to_compile_error().into(),
                     };
+                    let spec_str = notify_spec.value();
 
-                    let parts: Vec<&str> = notify_spec.split("::").collect();
-                    if parts.len() != 2 {
-                        panic!("#[eosio_notify] format must be \"contract::action\", got: {}", notify_spec);
-                    }
-                    let source_contract = parts[0].to_string();
-                    let notify_action = parts[1].to_string();
+                    let (source_contract, notify_action) = match spec_str.split_once("::") {
+                        Some((c, a)) if !c.is_empty() && !a.is_empty() => {
+                            (c.to_string(), a.to_string())
+                        }
+                        _ => return syn::Error::new_spanned(
+                            &notify_spec,
+                            "expected format \"contract::action\"",
+                        ).to_compile_error().into(),
+                    };
 
                     let method_name = &method.sig.ident;
                     let params = extract_params(method);

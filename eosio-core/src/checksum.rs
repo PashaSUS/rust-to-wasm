@@ -33,3 +33,18 @@ impl Unpack for Checksum256 {
         Ok(Self(ds.try_read_array::<32>()?))
     }
 }
+
+impl core::fmt::Debug for Checksum256 {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        for byte in &self.0 {
+            write!(f, "{:02x}", byte)?;
+        }
+        Ok(())
+    }
+}
+
+impl core::fmt::Display for Checksum256 {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        core::fmt::Debug::fmt(self, f)
+    }
+}

@@ -2,6 +2,10 @@ use crate::serialize::{DataStream, Pack, Result, Unpack};
 use crate::symbol::Symbol;
 
 /// EOSIO Asset — a quantity with a symbol (e.g., `"1.0000 EOS"`).
+///
+/// `checked_add` and `checked_sub` abort the WASM transaction on
+/// overflow/underflow, which is the correct behavior for on-chain
+/// token math (same as the C++ CDT `asset` type).
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub struct Asset {
     /// Amount in the smallest unit (e.g., 10000 = 1.0000 EOS with precision 4).
@@ -77,5 +81,28 @@ impl Unpack for Asset {
             amount: i64::try_unpack(ds)?,
             symbol: Symbol::try_unpack(ds)?,
         })
+    }
+}
+
+impl core::fmt::Display for Asset {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let precision = self.symbol.precision() as u32;
+        if precision == 0 {
+            write!(f, "{} {}", self.amount, self.symbol.code().as_str())
+        } else {
+            let divisor = 10i64.pow(precision);
+            let whole = self.amount / divisor;
+            let frac = (self.amount % divisor).unsigned_abs();
+            if self.amount < 0 && whole == 0 {
+                f.write_str("-")?;
+            }
+            write!(f, "{}.{:0>width$} {}", whole, frac, self.symbol.code().as_str(), width = precision as usize)
+        }
+    }
+}
+
+impl core::fmt::Debug for Asset {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "Asset({})", self)
     }
 }

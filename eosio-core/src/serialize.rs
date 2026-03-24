@@ -18,6 +18,37 @@ pub enum Error {
 
 pub type Result<T> = core::result::Result<T, Error>;
 
+impl core::fmt::Display for Error {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::BufferTooSmall { requested, remaining } => {
+                f.write_str("read overrun: need ")?;
+                // no format! in no_std, use Debug for numbers
+                write!(f, "{}", requested)?;
+                f.write_str(" bytes, ")?;
+                write!(f, "{}", remaining)?;
+                f.write_str(" remaining")
+            }
+            Self::CapacityExceeded { requested, capacity } => {
+                f.write_str("write overflow: need ")?;
+                write!(f, "{}", requested)?;
+                f.write_str(" bytes, capacity ")?;
+                write!(f, "{}", capacity)
+            }
+            Self::InvalidBool(v) => {
+                f.write_str("invalid bool: ")?;
+                write!(f, "{}", v)
+            }
+            Self::InvalidUtf8 => f.write_str("invalid utf-8"),
+            Self::VarUint32TooLong => f.write_str("varuint32 too large"),
+            Self::TrailingBytes { remaining } => {
+                f.write_str("trailing bytes: ")?;
+                write!(f, "{}", remaining)
+            }
+        }
+    }
+}
+
 impl Error {
     pub const fn message(&self) -> &'static str {
         match self {
@@ -359,38 +390,31 @@ pub fn try_pack_varuint32(ds: &mut DataStream, mut value: u32) -> Result<()> {
     Ok(())
 }
 
-#[allow(dead_code)]
-pub fn pack_varuint32(ds: &mut DataStream, value: u32) {
-    if let Err(err) = try_pack_varuint32(ds, value) {
-        err.abort();
-    }
-}
-
 pub fn try_unpack_varuint32(ds: &mut DataStream) -> Result<u32> {
     let mut value = 0u32;
     let mut shift = 0u32;
 
     loop {
         let byte = ds.try_read_byte()?;
-        if shift >= 32 && (byte & 0x7f) != 0 {
-            return Err(Error::VarUint32TooLong);
+        let bits = (byte & 0x7f) as u32;
+
+        if shift == 28 {
+            // 5th (final) byte: only 4 bits fit into a u32.
+            if bits > 0x0f {
+                return Err(Error::VarUint32TooLong);
+            }
+            value |= bits << shift;
+            if byte & 0x80 != 0 {
+                return Err(Error::VarUint32TooLong);
+            }
+            return Ok(value);
         }
-        value |= ((byte & 0x7f) as u32) << shift;
+
+        value |= bits << shift;
         if byte & 0x80 == 0 {
             return Ok(value);
         }
         shift += 7;
-        if shift > 28 {
-            return Err(Error::VarUint32TooLong);
-        }
-    }
-}
-
-#[allow(dead_code)]
-pub fn unpack_varuint32(ds: &mut DataStream) -> u32 {
-    match try_unpack_varuint32(ds) {
-        Ok(value) => value,
-        Err(err) => err.abort(),
     }
 }
 

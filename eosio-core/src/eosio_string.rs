@@ -44,8 +44,9 @@ impl EosioString {
 
     /// Get the string as a `&str`.
     pub fn as_str(&self) -> &str {
-        // Safety: we only store valid UTF-8 from from_str or properly encoded data.
-        // If from binary data, treat as best-effort.
+        // SAFETY: `from_str()` creates from a valid `&str`, and `try_unpack()`
+        // validates UTF-8 before constructing. Both paths guarantee the buffer
+        // contains valid UTF-8 up to `self.len`.
         unsafe { core::str::from_utf8_unchecked(&self.buf[..self.len]) }
     }
 
@@ -101,5 +102,17 @@ impl Unpack for EosioString {
 impl core::fmt::Debug for EosioString {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str(self.as_str())
+    }
+}
+
+impl core::fmt::Display for EosioString {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl Default for EosioString {
+    fn default() -> Self {
+        Self::new()
     }
 }

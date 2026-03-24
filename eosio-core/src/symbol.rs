@@ -53,7 +53,21 @@ pub struct SymbolCodeBuf {
 
 impl SymbolCodeBuf {
     pub fn as_str(&self) -> &str {
+        // SAFETY: Symbol codes are constructed from ASCII bytes only (A-Z),
+        // so the buffer is always valid UTF-8.
         unsafe { core::str::from_utf8_unchecked(&self.buf[..self.len]) }
+    }
+}
+
+impl core::fmt::Display for Symbol {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{},{}", self.precision(), self.code().as_str())
+    }
+}
+
+impl core::fmt::Debug for Symbol {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "Symbol({},{})", self.precision(), self.code().as_str())
     }
 }
 
