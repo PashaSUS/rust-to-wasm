@@ -57,22 +57,7 @@ impl SymbolCodeBuf {
     }
 }
 
-use crate::serialize::{Pack, Unpack, DataStream};
-
-impl Pack for Symbol {
-    fn pack(&self, ds: &mut DataStream) {
-        self.0.pack(ds);
-    }
-    fn pack_size(&self) -> usize {
-        8
-    }
-}
-
-impl Unpack for Symbol {
-    fn unpack(ds: &mut DataStream) -> Self {
-        Self(u64::unpack(ds))
-    }
-}
+crate::serialize::impl_pack_u64_newtype!(Symbol);
 
 /// Compile-time symbol literal. Usage: `sym!(4, "WAX")`
 #[macro_export]

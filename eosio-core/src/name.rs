@@ -95,22 +95,7 @@ impl NameBuf {
     }
 }
 
-use crate::serialize::{Pack, Unpack, DataStream};
-
-impl Pack for Name {
-    fn pack(&self, ds: &mut DataStream) {
-        self.0.pack(ds);
-    }
-    fn pack_size(&self) -> usize {
-        8
-    }
-}
-
-impl Unpack for Name {
-    fn unpack(ds: &mut DataStream) -> Self {
-        Self(u64::unpack(ds))
-    }
-}
+crate::serialize::impl_pack_u64_newtype!(Name);
 
 /// Compile-time name literal. Usage: `n!("eosio.token")`
 #[macro_export]

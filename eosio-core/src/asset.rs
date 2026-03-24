@@ -1,5 +1,5 @@
+use crate::serialize::{DataStream, Pack, Result, Unpack};
 use crate::symbol::Symbol;
-use crate::serialize::{Pack, Unpack, DataStream};
 
 /// EOSIO Asset — a quantity with a symbol (e.g., `"1.0000 EOS"`).
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -61,19 +61,21 @@ impl Asset {
 }
 
 impl Pack for Asset {
-    fn pack(&self, ds: &mut DataStream) {
-        self.amount.pack(ds);
-        self.symbol.pack(ds);
-    }
     fn pack_size(&self) -> usize {
         16
+    }
+
+    fn try_pack(&self, ds: &mut DataStream) -> Result<()> {
+        self.amount.try_pack(ds)?;
+        self.symbol.try_pack(ds)
     }
 }
 
 impl Unpack for Asset {
-    fn unpack(ds: &mut DataStream) -> Self {
-        let amount = i64::unpack(ds);
-        let symbol = Symbol::unpack(ds);
-        Self { amount, symbol }
+    fn try_unpack(ds: &mut DataStream) -> Result<Self> {
+        Ok(Self {
+            amount: i64::try_unpack(ds)?,
+            symbol: Symbol::try_unpack(ds)?,
+        })
     }
 }

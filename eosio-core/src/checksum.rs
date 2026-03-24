@@ -1,4 +1,4 @@
-use crate::serialize::{Pack, Unpack, DataStream};
+use crate::serialize::{DataStream, Pack, Result, Unpack};
 
 /// SHA-256 checksum used by EOSIO for transaction/block IDs.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -19,22 +19,17 @@ impl Checksum256 {
 }
 
 impl Pack for Checksum256 {
-    fn pack(&self, ds: &mut DataStream) {
-        for b in &self.0 {
-            b.pack(ds);
-        }
-    }
     fn pack_size(&self) -> usize {
         32
+    }
+
+    fn try_pack(&self, ds: &mut DataStream) -> Result<()> {
+        ds.try_write_bytes(&self.0)
     }
 }
 
 impl Unpack for Checksum256 {
-    fn unpack(ds: &mut DataStream) -> Self {
-        let mut data = [0u8; 32];
-        for b in &mut data {
-            *b = u8::unpack(ds);
-        }
-        Self(data)
+    fn try_unpack(ds: &mut DataStream) -> Result<Self> {
+        Ok(Self(ds.try_read_array::<32>()?))
     }
 }

@@ -1,5 +1,3 @@
-use crate::serialize::{Pack, Unpack, DataStream};
-
 /// EOSIO time point in microseconds since Unix epoch.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 #[repr(transparent)]
@@ -19,15 +17,4 @@ impl TimePoint {
     }
 }
 
-impl Pack for TimePoint {
-    fn pack(&self, ds: &mut DataStream) {
-        self.0.pack(ds);
-    }
-    fn pack_size(&self) -> usize { 8 }
-}
-
-impl Unpack for TimePoint {
-    fn unpack(ds: &mut DataStream) -> Self {
-        Self(u64::unpack(ds))
-    }
-}
+crate::serialize::impl_pack_u64_newtype!(TimePoint);

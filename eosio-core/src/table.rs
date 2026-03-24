@@ -1,5 +1,5 @@
 use crate::name::Name;
-use crate::serialize::{Pack, Unpack, DataStream};
+use crate::serialize::{DataStream, Pack, Unpack};
 
 /// Trait that table row types must implement.
 pub trait TableRow: Pack + Unpack {
@@ -21,6 +21,16 @@ pub trait TableRow: Pack + Unpack {
 pub enum SecondaryValue {
     U64(u64),
     U128(u128),
+}
+
+impl SecondaryValue {
+    /// Return the corresponding `SecondaryKind` for this value.
+    pub fn kind(&self) -> SecondaryKind {
+        match self {
+            Self::U64(_) => SecondaryKind::Idx64,
+            Self::U128(_) => SecondaryKind::Idx128,
+        }
+    }
 }
 
 // ————————————————————————————————————————————————————————
@@ -260,11 +270,7 @@ impl<T: TableRow> PrimaryTable<T> {
         let pk = row.primary_key();
         for i in 0..n {
             let sec_value = row.secondary_key(i);
-            let kind = match sec_value {
-                SecondaryValue::U64(_) => SecondaryKind::Idx64,
-                SecondaryValue::U128(_) => SecondaryKind::Idx128,
-            };
-            let idx = SecondaryIndex::new(self.code, self.scope, self.table, i, kind);
+            let idx = SecondaryIndex::new(self.code, self.scope, self.table, i, sec_value.kind());
             idx.store(self.scope.0, payer, pk, &sec_value);
         }
     }
@@ -320,11 +326,7 @@ impl<T: TableRow> PrimaryTable<T> {
         let pk = row.primary_key();
         for i in 0..n {
             let sec_value = row.secondary_key(i);
-            let kind = match sec_value {
-                SecondaryValue::U64(_) => SecondaryKind::Idx64,
-                SecondaryValue::U128(_) => SecondaryKind::Idx128,
-            };
-            let idx = SecondaryIndex::new(self.code, self.scope, self.table, i, kind);
+            let idx = SecondaryIndex::new(self.code, self.scope, self.table, i, sec_value.kind());
             idx.update(payer, pk, &sec_value);
         }
     }
@@ -372,11 +374,7 @@ impl<T: TableRow> PrimaryTable<T> {
             let n = T::num_secondary_indexes();
             for i in 0..n {
                 let sec_value = row.secondary_key(i);
-                let kind = match sec_value {
-                    SecondaryValue::U64(_) => SecondaryKind::Idx64,
-                    SecondaryValue::U128(_) => SecondaryKind::Idx128,
-                };
-                let idx = SecondaryIndex::new(self.code, self.scope, self.table, i, kind);
+                let idx = SecondaryIndex::new(self.code, self.scope, self.table, i, sec_value.kind());
                 idx.remove(pk);
             }
             unsafe {
@@ -503,6 +501,8 @@ impl<T: TableRow> PrimaryTable<T> {
             crate::intrinsics::db_get_i64(itr, buf.as_mut_ptr(), size as u32);
         }
         let mut ds = DataStream::from_bytes(&buf[..size as usize]);
-        Some(T::unpack(&mut ds))
+        let row = T::try_unpack(&mut ds).unwrap_or_else(|err| err.abort());
+        ds.ensure_finished().unwrap_or_else(|err| err.abort());
+        Some(row)
     }
 }

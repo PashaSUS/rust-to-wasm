@@ -5,7 +5,16 @@
 ///
 /// Maps to ABI type `"string"`.
 
-use crate::serialize::{Pack, Unpack, DataStream, pack_varuint32, unpack_varuint32};
+use crate::serialize::{
+    packed_varuint32_size,
+    try_pack_varuint32,
+    try_unpack_varuint32,
+    DataStream,
+    Error,
+    Pack,
+    Result,
+    Unpack,
+};
 
 const MAX_LEN: usize = 256;
 
@@ -29,11 +38,7 @@ impl EosioString {
         let bytes = s.as_bytes();
         let copy_len = if bytes.len() > MAX_LEN { MAX_LEN } else { bytes.len() };
         let mut buf = [0u8; MAX_LEN];
-        let mut i = 0;
-        while i < copy_len {
-            buf[i] = bytes[i];
-            i += 1;
-        }
+        buf[..copy_len].copy_from_slice(&bytes[..copy_len]);
         Self { buf, len: copy_len }
     }
 
@@ -61,44 +66,35 @@ impl EosioString {
 }
 
 impl Pack for EosioString {
-    fn pack(&self, ds: &mut DataStream) {
-        pack_varuint32(ds, self.len as u32);
-        ds.write_bytes(&self.buf[..self.len]);
-    }
     fn pack_size(&self) -> usize {
-        // varuint32 encoding: 1 byte for values < 128, 2 for < 16384, etc.
-        let mut size = 0usize;
-        let mut val = self.len as u32;
-        loop {
-            size += 1;
-            val >>= 7;
-            if val == 0 {
-                break;
-            }
-        }
-        size + self.len
+        packed_varuint32_size(self.len as u32) + self.len
+    }
+
+    fn try_pack(&self, ds: &mut DataStream) -> Result<()> {
+        try_pack_varuint32(ds, self.len as u32)?;
+        ds.try_write_bytes(&self.buf[..self.len])
     }
 }
 
 impl Unpack for EosioString {
-    fn unpack(ds: &mut DataStream) -> Self {
-        let str_len = unpack_varuint32(ds) as usize;
+    fn try_unpack(ds: &mut DataStream) -> Result<Self> {
+        let str_len = try_unpack_varuint32(ds)? as usize;
         let copy_len = if str_len > MAX_LEN { MAX_LEN } else { str_len };
-        let bytes = ds.read_bytes(copy_len);
+        let bytes = ds.try_read_bytes(copy_len)?;
 
         let mut buf = [0u8; MAX_LEN];
-        let mut i = 0;
-        while i < copy_len {
-            buf[i] = bytes[i];
-            i += 1;
-        }
+        buf[..copy_len].copy_from_slice(bytes);
 
         // If the string was longer than MAX_LEN, skip remaining bytes
         if str_len > MAX_LEN {
-            ds.read_bytes(str_len - MAX_LEN);
+            ds.try_advance(str_len - MAX_LEN)?;
         }
 
-        Self { buf, len: copy_len }
+        if core::str::from_utf8(&buf[..copy_len]).is_err() {
+            return Err(Error::InvalidUtf8);
+        }
+
+        Ok(Self { buf, len: copy_len })
     }
 }
 

@@ -30,7 +30,7 @@ pub fn derive_pack(input: TokenStream) -> TokenStream {
 
     let pack_stmts = fields.iter().map(|f| {
         let ident = &f.ident;
-        quote! { self.#ident.pack(ds); }
+        quote! { self.#ident.try_pack(ds)?; }
     });
 
     let size_stmts = fields.iter().map(|f| {
@@ -40,13 +40,15 @@ pub fn derive_pack(input: TokenStream) -> TokenStream {
 
     let expanded = quote! {
         impl #impl_generics eosio_core::Pack for #name #ty_generics #where_clause {
-            fn pack(&self, ds: &mut eosio_core::DataStream) {
-                #(#pack_stmts)*
-            }
             fn pack_size(&self) -> usize {
                 let mut size = 0usize;
                 #(#size_stmts)*
                 size
+            }
+
+            fn try_pack(&self, ds: &mut eosio_core::DataStream) -> eosio_core::SerializeResult<()> {
+                #(#pack_stmts)*
+                Ok(())
             }
         }
     };
@@ -72,15 +74,15 @@ pub fn derive_unpack(input: TokenStream) -> TokenStream {
     let unpack_stmts = fields.iter().map(|f| {
         let ident = &f.ident;
         let ty = &f.ty;
-        quote! { #ident: <#ty as eosio_core::Unpack>::unpack(ds), }
+        quote! { #ident: <#ty as eosio_core::Unpack>::try_unpack(ds)?, }
     });
 
     let expanded = quote! {
         impl #impl_generics eosio_core::Unpack for #name #ty_generics #where_clause {
-            fn unpack(ds: &mut eosio_core::DataStream) -> Self {
-                Self {
+            fn try_unpack(ds: &mut eosio_core::DataStream) -> eosio_core::SerializeResult<Self> {
+                Ok(Self {
                     #(#unpack_stmts)*
-                }
+                })
             }
         }
     };
@@ -218,6 +220,56 @@ fn make_secondary_expr(ident: &syn::Ident, ty: &syn::Type) -> proc_macro2::Token
     }
 }
 
+/// Extract typed parameters from a method signature, skipping `&self`.
+fn extract_params(method: &syn::ImplItemFn) -> Vec<(syn::Ident, Box<syn::Type>)> {
+    method
+        .sig
+        .inputs
+        .iter()
+        .filter_map(|arg| {
+            if let FnArg::Typed(pat_type) = arg {
+                if let Pat::Ident(pat_ident) = &*pat_type.pat {
+                    return Some((pat_ident.ident.clone(), pat_type.ty.clone()));
+                }
+            }
+            None
+        })
+        .collect()
+}
+
+/// Generate the dispatch body that reads action data, unpacks parameters,
+/// checks for trailing bytes, and calls the method on `contract`.
+fn dispatch_body(
+    method_name: &syn::Ident,
+    params: &[(syn::Ident, Box<syn::Type>)],
+) -> proc_macro2::TokenStream {
+    let unpack_stmts: Vec<_> = params
+        .iter()
+        .map(|(name, ty)| {
+            quote! {
+                let #name = <#ty as eosio_core::Unpack>::try_unpack(&mut ds)?;
+            }
+        })
+        .collect();
+
+    let param_names: Vec<_> = params.iter().map(|(name, _)| name).collect();
+
+    quote! {
+        let action_data = eosio_core::read_action();
+        let size = eosio_core::get_action_data_size() as usize;
+        let mut ds = eosio_core::DataStream::from_bytes(&action_data[..size]);
+        let dispatch_result: eosio_core::SerializeResult<()> = (|| {
+            #(#unpack_stmts)*
+            ds.ensure_finished()?;
+            contract.#method_name(#(#param_names),*);
+            Ok(())
+        })();
+        if let Err(err) = dispatch_result {
+            err.abort();
+        }
+    }
+}
+
 /// Attribute macro for contract `impl` blocks. Generates the WASM `apply` entry point
 /// with built-in anti-hijacking protection.
 ///
@@ -270,42 +322,12 @@ pub fn eosio_contract(_attr: TokenStream, item: TokenStream) -> TokenStream {
                 if is_action {
                     let method_name = &method.sig.ident;
                     let action_name_str = method_name.to_string();
-
-                    // Collect parameters (skip &self)
-                    let params: Vec<_> = method
-                        .sig
-                        .inputs
-                        .iter()
-                        .filter_map(|arg| {
-                            if let FnArg::Typed(pat_type) = arg {
-                                if let Pat::Ident(pat_ident) = &*pat_type.pat {
-                                    let param_name = &pat_ident.ident;
-                                    let param_ty = &pat_type.ty;
-                                    return Some((param_name.clone(), param_ty.clone()));
-                                }
-                            }
-                            None
-                        })
-                        .collect();
-
-                    let unpack_stmts: Vec<_> = params
-                        .iter()
-                        .map(|(name, ty)| {
-                            quote! {
-                                let #name = <#ty as eosio_core::Unpack>::unpack(&mut ds);
-                            }
-                        })
-                        .collect();
-
-                    let param_names: Vec<_> = params.iter().map(|(name, _)| name).collect();
+                    let params = extract_params(method);
+                    let body = dispatch_body(method_name, &params);
 
                     action_arms.push(quote! {
                         x if x == eosio_core::Name::from_str(#action_name_str).raw() => {
-                            let action_data = eosio_core::read_action();
-                            let size = eosio_core::get_action_data_size() as usize;
-                            let mut ds = eosio_core::DataStream::from_bytes(&action_data[..size]);
-                            #(#unpack_stmts)*
-                            contract.#method_name(#(#param_names),*);
+                            #body
                         }
                     });
 
@@ -334,34 +356,8 @@ pub fn eosio_contract(_attr: TokenStream, item: TokenStream) -> TokenStream {
                     let notify_action = parts[1].to_string();
 
                     let method_name = &method.sig.ident;
-
-                    // Collect parameters (skip &self)
-                    let params: Vec<_> = method
-                        .sig
-                        .inputs
-                        .iter()
-                        .filter_map(|arg| {
-                            if let FnArg::Typed(pat_type) = arg {
-                                if let Pat::Ident(pat_ident) = &*pat_type.pat {
-                                    let param_name = &pat_ident.ident;
-                                    let param_ty = &pat_type.ty;
-                                    return Some((param_name.clone(), param_ty.clone()));
-                                }
-                            }
-                            None
-                        })
-                        .collect();
-
-                    let unpack_stmts: Vec<_> = params
-                        .iter()
-                        .map(|(name, ty)| {
-                            quote! {
-                                let #name = <#ty as eosio_core::Unpack>::unpack(&mut ds);
-                            }
-                        })
-                        .collect();
-
-                    let param_names: Vec<_> = params.iter().map(|(name, _)| name).collect();
+                    let params = extract_params(method);
+                    let body = dispatch_body(method_name, &params);
 
                     // Generate a notify arm that verifies the source contract
                     notify_arms.push(quote! {
@@ -369,11 +365,7 @@ pub fn eosio_contract(_attr: TokenStream, item: TokenStream) -> TokenStream {
                             if source_code == eosio_core::Name::from_str(#source_contract).raw()
                             && notify_action == eosio_core::Name::from_str(#notify_action).raw() =>
                         {
-                            let action_data = eosio_core::read_action();
-                            let size = eosio_core::get_action_data_size() as usize;
-                            let mut ds = eosio_core::DataStream::from_bytes(&action_data[..size]);
-                            #(#unpack_stmts)*
-                            contract.#method_name(#(#param_names),*);
+                            #body
                         }
                     });
 

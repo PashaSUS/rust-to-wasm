@@ -3,80 +3,87 @@
 /// All EOSIO data is serialized as little-endian. Vectors are prefixed with a
 /// varuint32 length. Strings are UTF-8 vectors.
 
-/// A growable byte buffer used for packing/unpacking.
+pub const DATASTREAM_STACK_CAPACITY: usize = 1024;
+
+/// Errors returned by the fallible serialization API.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    BufferTooSmall { requested: usize, remaining: usize },
+    CapacityExceeded { requested: usize, capacity: usize },
+    InvalidBool(u8),
+    InvalidUtf8,
+    VarUint32TooLong,
+    TrailingBytes { remaining: usize },
+}
+
+pub type Result<T> = core::result::Result<T, Error>;
+
+impl Error {
+    pub const fn message(&self) -> &'static str {
+        match self {
+            Self::BufferTooSmall { .. } => "datastream read overrun",
+            Self::CapacityExceeded { .. } => "datastream write overflow",
+            Self::InvalidBool(_) => "invalid bool encoding",
+            Self::InvalidUtf8 => "invalid utf-8 string",
+            Self::VarUint32TooLong => "varuint32 too large",
+            Self::TrailingBytes { .. } => "trailing bytes after decode",
+        }
+    }
+
+    pub fn abort(self) -> ! {
+        crate::check(false, self.message());
+        #[cfg(test)]
+        panic!("serialization error: {}", self.message());
+        #[cfg(not(test))]
+        unsafe {
+            core::hint::unreachable_unchecked()
+        }
+    }
+}
+
+/// A stack-backed byte buffer used for packing/unpacking.
+///
+/// The requested capacity is honored up to `DATASTREAM_STACK_CAPACITY`. Writes
+/// beyond that capacity return an error through the fallible API.
 pub struct DataStream {
-    buf: [u8; 1024],
+    buf: [u8; DATASTREAM_STACK_CAPACITY],
     pos: usize,
     len: usize,
+    capacity: usize,
 }
 
 impl DataStream {
-    pub fn new(_capacity: usize) -> Self {
+    pub fn new(capacity: usize) -> Self {
         Self {
-            buf: [0u8; 1024],
+            buf: [0u8; DATASTREAM_STACK_CAPACITY],
             pos: 0,
             len: 0,
+            capacity: core::cmp::min(capacity, DATASTREAM_STACK_CAPACITY),
         }
     }
 
-    /// Create a DataStream from raw bytes for unpacking.
+    /// Create a `DataStream` from raw bytes for unpacking.
+    pub fn try_from_bytes(data: &[u8]) -> Result<Self> {
+        let mut ds = Self::new(data.len());
+        ds.try_write_bytes(data)?;
+        ds.reset();
+        Ok(ds)
+    }
+
+    /// Create a `DataStream` from raw bytes for unpacking.
     pub fn from_bytes(data: &[u8]) -> Self {
-        let mut buf = [0u8; 1024];
-        let copy_len = if data.len() > 1024 { 1024 } else { data.len() };
-        let mut i = 0;
-        while i < copy_len {
-            buf[i] = data[i];
-            i += 1;
-        }
-        Self {
-            buf,
-            pos: 0,
-            len: copy_len,
+        match Self::try_from_bytes(data) {
+            Ok(ds) => ds,
+            Err(err) => err.abort(),
         }
     }
 
-    pub fn write_byte(&mut self, b: u8) {
-        if self.pos >= self.buf.len() {
-            crate::check(false, "datastream write overflow");
-            return;
-        }
-        self.buf[self.pos] = b;
-        self.pos += 1;
-        if self.pos > self.len {
-            self.len = self.pos;
-        }
+    pub fn capacity(&self) -> usize {
+        self.capacity
     }
 
-    pub fn read_byte(&mut self) -> u8 {
-        if self.pos >= self.len {
-            crate::check(false, "datastream read overrun");
-            return 0;
-        }
-        let b = self.buf[self.pos];
-        self.pos += 1;
-        b
-    }
-
-    pub fn write_bytes(&mut self, data: &[u8]) {
-        for &b in data {
-            self.write_byte(b);
-        }
-    }
-
-    pub fn read_bytes(&mut self, len: usize) -> &[u8] {
-        let start = self.pos;
-        if start + len > self.len {
-            crate::check(false, "datastream read_bytes overrun");
-            let end = self.len;
-            self.pos = end;
-            return &self.buf[start..end];
-        }
-        self.pos = start + len;
-        &self.buf[start..start + len]
-    }
-
-    pub fn as_slice(&self) -> &[u8] {
-        &self.buf[..self.len]
+    pub fn len(&self) -> usize {
+        self.len
     }
 
     pub fn position(&self) -> usize {
@@ -84,88 +91,233 @@ impl DataStream {
     }
 
     pub fn remaining(&self) -> usize {
-        if self.len > self.pos {
-            self.len - self.pos
+        self.len.saturating_sub(self.pos)
+    }
+
+    pub fn remaining_capacity(&self) -> usize {
+        self.capacity.saturating_sub(self.len)
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.remaining() == 0
+    }
+
+    pub fn ensure_finished(&self) -> Result<()> {
+        if self.is_finished() {
+            Ok(())
         } else {
-            0
+            Err(Error::TrailingBytes {
+                remaining: self.remaining(),
+            })
         }
+    }
+
+    pub fn try_advance(&mut self, n: usize) -> Result<()> {
+        if n > self.remaining() {
+            return Err(Error::BufferTooSmall {
+                requested: n,
+                remaining: self.remaining(),
+            });
+        }
+        self.pos += n;
+        Ok(())
+    }
+
+    pub fn advance(&mut self, n: usize) {
+        if let Err(err) = self.try_advance(n) {
+            err.abort();
+        }
+    }
+
+    pub fn try_write_byte(&mut self, b: u8) -> Result<()> {
+        if self.len >= self.capacity {
+            return Err(Error::CapacityExceeded {
+                requested: self.len + 1,
+                capacity: self.capacity,
+            });
+        }
+        self.buf[self.len] = b;
+        self.len += 1;
+        self.pos = self.len;
+        Ok(())
+    }
+
+    pub fn write_byte(&mut self, b: u8) {
+        if let Err(err) = self.try_write_byte(b) {
+            err.abort();
+        }
+    }
+
+    pub fn try_write_bytes(&mut self, data: &[u8]) -> Result<()> {
+        if data.len() > self.remaining_capacity() {
+            return Err(Error::CapacityExceeded {
+                requested: self.len + data.len(),
+                capacity: self.capacity,
+            });
+        }
+
+        let start = self.len;
+        let end = start + data.len();
+        self.buf[start..end].copy_from_slice(data);
+        self.len = end;
+        self.pos = self.len;
+        Ok(())
+    }
+
+    pub fn write_bytes(&mut self, data: &[u8]) {
+        if let Err(err) = self.try_write_bytes(data) {
+            err.abort();
+        }
+    }
+
+    pub fn try_read_byte(&mut self) -> Result<u8> {
+        if self.pos >= self.len {
+            return Err(Error::BufferTooSmall {
+                requested: 1,
+                remaining: 0,
+            });
+        }
+
+        let byte = self.buf[self.pos];
+        self.pos += 1;
+        Ok(byte)
+    }
+
+    pub fn read_byte(&mut self) -> u8 {
+        match self.try_read_byte() {
+            Ok(byte) => byte,
+            Err(err) => err.abort(),
+        }
+    }
+
+    pub fn try_read_bytes(&mut self, len: usize) -> Result<&[u8]> {
+        if len > self.remaining() {
+            return Err(Error::BufferTooSmall {
+                requested: len,
+                remaining: self.remaining(),
+            });
+        }
+
+        let start = self.pos;
+        let end = start + len;
+        self.pos = end;
+        Ok(&self.buf[start..end])
+    }
+
+    pub fn read_bytes(&mut self, len: usize) -> &[u8] {
+        match self.try_read_bytes(len) {
+            Ok(bytes) => bytes,
+            Err(err) => err.abort(),
+        }
+    }
+
+    pub fn try_read_array<const N: usize>(&mut self) -> Result<[u8; N]> {
+        let bytes = self.try_read_bytes(N)?;
+        let mut array = [0u8; N];
+        array.copy_from_slice(bytes);
+        Ok(array)
+    }
+
+    pub fn as_slice(&self) -> &[u8] {
+        &self.buf[..self.len]
     }
 
     pub fn reset(&mut self) {
         self.pos = 0;
     }
+
+    pub fn clear(&mut self) {
+        self.pos = 0;
+        self.len = 0;
+    }
 }
 
 /// Trait for packing a value into an EOSIO binary stream.
 pub trait Pack {
-    fn pack(&self, ds: &mut DataStream);
     fn pack_size(&self) -> usize;
+
+    fn try_pack(&self, ds: &mut DataStream) -> Result<()>;
+
+    fn pack(&self, ds: &mut DataStream) {
+        if let Err(err) = self.try_pack(ds) {
+            err.abort();
+        }
+    }
 }
 
 /// Trait for unpacking a value from an EOSIO binary stream.
 pub trait Unpack: Sized {
-    fn unpack(ds: &mut DataStream) -> Self;
+    fn try_unpack(ds: &mut DataStream) -> Result<Self>;
+
+    fn unpack(ds: &mut DataStream) -> Self {
+        match Self::try_unpack(ds) {
+            Ok(value) => value,
+            Err(err) => err.abort(),
+        }
+    }
 }
 
-// — Primitive type implementations —
+// Primitive type implementations.
 
 impl Pack for bool {
-    fn pack(&self, ds: &mut DataStream) {
-        ds.write_byte(if *self { 1 } else { 0 });
-    }
     fn pack_size(&self) -> usize { 1 }
+
+    fn try_pack(&self, ds: &mut DataStream) -> Result<()> {
+        ds.try_write_byte(if *self { 1 } else { 0 })
+    }
 }
 
 impl Unpack for bool {
-    fn unpack(ds: &mut DataStream) -> Self {
-        ds.read_byte() != 0
+    fn try_unpack(ds: &mut DataStream) -> Result<Self> {
+        match ds.try_read_byte()? {
+            0 => Ok(false),
+            1 => Ok(true),
+            value => Err(Error::InvalidBool(value)),
+        }
     }
 }
 
 impl Pack for u8 {
-    fn pack(&self, ds: &mut DataStream) {
-        ds.write_byte(*self);
-    }
     fn pack_size(&self) -> usize { 1 }
+
+    fn try_pack(&self, ds: &mut DataStream) -> Result<()> {
+        ds.try_write_byte(*self)
+    }
 }
 
 impl Unpack for u8 {
-    fn unpack(ds: &mut DataStream) -> Self {
-        ds.read_byte()
+    fn try_unpack(ds: &mut DataStream) -> Result<Self> {
+        ds.try_read_byte()
     }
 }
 
 impl Pack for i8 {
-    fn pack(&self, ds: &mut DataStream) {
-        ds.write_byte(*self as u8);
-    }
     fn pack_size(&self) -> usize { 1 }
+
+    fn try_pack(&self, ds: &mut DataStream) -> Result<()> {
+        ds.try_write_byte(*self as u8)
+    }
 }
 
 impl Unpack for i8 {
-    fn unpack(ds: &mut DataStream) -> Self {
-        ds.read_byte() as i8
+    fn try_unpack(ds: &mut DataStream) -> Result<Self> {
+        Ok(ds.try_read_byte()? as i8)
     }
 }
 
 macro_rules! impl_pack_int {
     ($ty:ty, $size:expr) => {
         impl Pack for $ty {
-            fn pack(&self, ds: &mut DataStream) {
-                let bytes = self.to_le_bytes();
-                ds.write_bytes(&bytes);
-            }
             fn pack_size(&self) -> usize { $size }
+
+            fn try_pack(&self, ds: &mut DataStream) -> Result<()> {
+                ds.try_write_bytes(&self.to_le_bytes())
+            }
         }
+
         impl Unpack for $ty {
-            fn unpack(ds: &mut DataStream) -> Self {
-                let mut bytes = [0u8; $size];
-                let mut i = 0;
-                while i < $size {
-                    bytes[i] = ds.read_byte();
-                    i += 1;
-                }
-                <$ty>::from_le_bytes(bytes)
+            fn try_unpack(ds: &mut DataStream) -> Result<Self> {
+                Ok(<$ty>::from_le_bytes(ds.try_read_array::<$size>()?))
             }
         }
     };
@@ -182,33 +334,86 @@ impl_pack_int!(i128, 16);
 impl_pack_int!(f32, 4);
 impl_pack_int!(f64, 8);
 
+pub const fn packed_varuint32_size(mut value: u32) -> usize {
+    let mut size = 1usize;
+    while value >= 0x80 {
+        value >>= 7;
+        size += 1;
+    }
+    size
+}
+
 /// Pack a varuint32 (used for vector lengths in EOSIO ABI).
-#[allow(dead_code)]
-pub fn pack_varuint32(ds: &mut DataStream, mut val: u32) {
+pub fn try_pack_varuint32(ds: &mut DataStream, mut value: u32) -> Result<()> {
     loop {
-        let mut byte = (val & 0x7f) as u8;
-        val >>= 7;
-        if val > 0 {
+        let mut byte = (value & 0x7f) as u8;
+        value >>= 7;
+        if value > 0 {
             byte |= 0x80;
         }
-        ds.write_byte(byte);
-        if val == 0 {
+        ds.try_write_byte(byte)?;
+        if value == 0 {
             break;
+        }
+    }
+    Ok(())
+}
+
+#[allow(dead_code)]
+pub fn pack_varuint32(ds: &mut DataStream, value: u32) {
+    if let Err(err) = try_pack_varuint32(ds, value) {
+        err.abort();
+    }
+}
+
+pub fn try_unpack_varuint32(ds: &mut DataStream) -> Result<u32> {
+    let mut value = 0u32;
+    let mut shift = 0u32;
+
+    loop {
+        let byte = ds.try_read_byte()?;
+        if shift >= 32 && (byte & 0x7f) != 0 {
+            return Err(Error::VarUint32TooLong);
+        }
+        value |= ((byte & 0x7f) as u32) << shift;
+        if byte & 0x80 == 0 {
+            return Ok(value);
+        }
+        shift += 7;
+        if shift > 28 {
+            return Err(Error::VarUint32TooLong);
         }
     }
 }
 
 #[allow(dead_code)]
 pub fn unpack_varuint32(ds: &mut DataStream) -> u32 {
-    let mut val: u32 = 0;
-    let mut shift = 0;
-    loop {
-        let byte = ds.read_byte();
-        val |= ((byte & 0x7f) as u32) << shift;
-        if byte & 0x80 == 0 {
-            break;
-        }
-        shift += 7;
+    match try_unpack_varuint32(ds) {
+        Ok(value) => value,
+        Err(err) => err.abort(),
     }
-    val
 }
+
+/// Implement `Pack`/`Unpack` for a `#[repr(transparent)]` newtype wrapping `u64`.
+///
+/// The type must have a `pub` field `.0` of type `u64` and a constructor that
+/// takes a single `u64` (i.e. tuple-struct `Foo(pub u64)`).
+macro_rules! impl_pack_u64_newtype {
+    ($ty:ty) => {
+        impl $crate::serialize::Pack for $ty {
+            fn pack_size(&self) -> usize { 8 }
+
+            fn try_pack(&self, ds: &mut $crate::serialize::DataStream) -> $crate::serialize::Result<()> {
+                <u64 as $crate::serialize::Pack>::try_pack(&self.0, ds)
+            }
+        }
+
+        impl $crate::serialize::Unpack for $ty {
+            fn try_unpack(ds: &mut $crate::serialize::DataStream) -> $crate::serialize::Result<Self> {
+                Ok(Self(<u64 as $crate::serialize::Unpack>::try_unpack(ds)?))
+            }
+        }
+    };
+}
+
+pub(crate) use impl_pack_u64_newtype;

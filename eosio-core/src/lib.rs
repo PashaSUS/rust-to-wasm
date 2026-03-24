@@ -24,7 +24,7 @@ pub use symbol::Symbol;
 pub use asset::Asset;
 pub use checksum::Checksum256;
 pub use action::{Action, PermissionLevel, InlineAction};
-pub use serialize::{Pack, Unpack, DataStream};
+pub use serialize::{DataStream, Error as SerializeError, Pack, Result as SerializeResult, Unpack};
 pub use intrinsics::*;
 pub use print::*;
 pub use time::TimePoint;

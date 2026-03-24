@@ -1,5 +1,5 @@
 use crate::name::Name;
-use crate::serialize::{Pack, Unpack, DataStream};
+use crate::serialize::{DataStream, Pack, Result, Unpack};
 
 /// An EOSIO permission level (actor + permission).
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -33,21 +33,22 @@ impl PermissionLevel {
 }
 
 impl Pack for PermissionLevel {
-    fn pack(&self, ds: &mut DataStream) {
-        self.actor.pack(ds);
-        self.permission.pack(ds);
-    }
     fn pack_size(&self) -> usize {
         16
+    }
+
+    fn try_pack(&self, ds: &mut DataStream) -> Result<()> {
+        self.actor.try_pack(ds)?;
+        self.permission.try_pack(ds)
     }
 }
 
 impl Unpack for PermissionLevel {
-    fn unpack(ds: &mut DataStream) -> Self {
-        Self {
-            actor: Name::unpack(ds),
-            permission: Name::unpack(ds),
-        }
+    fn try_unpack(ds: &mut DataStream) -> Result<Self> {
+        Ok(Self {
+            actor: Name::try_unpack(ds)?,
+            permission: Name::try_unpack(ds)?,
+        })
     }
 }
 
@@ -73,12 +74,10 @@ impl Action {
             auth.pack(&mut ds);
         }
 
-        // pack data as a vector
+        // pack data as a vector (length prefix + raw bytes)
         let data_len = self.data.len() as u32;
         data_len.pack(&mut ds);
-        for b in self.data {
-            b.pack(&mut ds);
-        }
+        ds.write_bytes(self.data);
 
         let buf = ds.as_slice();
         unsafe {
@@ -142,20 +141,14 @@ impl InlineAction {
         self.account.pack(&mut ds);
         self.action_name.pack(&mut ds);
 
-        // Pack authorization vector
+        // Pack authorization vector (count + raw pre-packed bytes)
         self.auth_count.pack(&mut ds);
-        let auth_bytes = self.auth_ds.as_slice();
-        for b in auth_bytes {
-            ds.write_byte(*b);
-        }
+        ds.write_bytes(self.auth_ds.as_slice());
 
-        // Pack data vector
+        // Pack data vector (length prefix + raw pre-packed bytes)
         let data_bytes = self.data_ds.as_slice();
-        let data_len = data_bytes.len() as u32;
-        data_len.pack(&mut ds);
-        for b in data_bytes {
-            ds.write_byte(*b);
-        }
+        (data_bytes.len() as u32).pack(&mut ds);
+        ds.write_bytes(data_bytes);
 
         let buf = ds.as_slice();
         unsafe {
