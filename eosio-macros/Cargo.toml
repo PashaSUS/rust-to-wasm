@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Procedural macros for EOSIO/WAX smart contracts in Rust"
+publish = ["nexus"]
 
 [lib]
 proc-macro = true

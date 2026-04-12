@@ -18,6 +18,7 @@ mod print;
 mod time;
 mod table;
 mod eosio_string;
+mod event;
 
 pub use name::Name;
 pub use symbol::Symbol;
@@ -30,3 +31,4 @@ pub use print::*;
 pub use time::TimePoint;
 pub use eosio_string::EosioString;
 pub use table::{TableRow, PrimaryTable, SecondaryIndex, SecondaryKind, SecondaryValue, SecondaryResult};
+pub use event::{emit_event, emit_events, EmitEvent};

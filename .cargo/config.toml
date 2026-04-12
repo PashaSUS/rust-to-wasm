@@ -1,3 +1,7 @@
+[registries.nexus]
+index = "sparse+https://nexus.pasha.ovh/repository/cargo/"
+credential-provider = "cargo:token"
+
 [target.wasm32-unknown-unknown]
 rustflags = [
     # Stack size for EOSIO contracts

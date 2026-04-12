@@ -1,0 +1,14 @@
+[package]
+name = "example-events"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "EOSIO/WAX contract demonstrating on-chain event emission and off-chain subscription patterns"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+eosio-contract = { path = "../../../eosio-contract" }
+eosio-core = { path = "../../../eosio-core" }
+eosio-macros = { path = "../../../eosio-macros" }

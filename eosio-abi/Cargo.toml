@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Dynamic ABI serialization and deserialization for EOSIO/WAX"
+publish = ["nexus"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

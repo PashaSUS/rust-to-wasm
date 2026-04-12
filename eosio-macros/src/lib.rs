@@ -4,6 +4,7 @@
 //! - `#[derive(Pack)]` — auto-implement EOSIO binary serialization
 //! - `#[derive(Unpack)]` — auto-implement EOSIO binary deserialization
 //! - `#[derive(TableRow)]` — auto-implement the `TableRow` trait (requires `primary_key` field or `#[primary]` attr)
+//! - `#[derive(Event)]` — auto-implement on-chain event emission via `.emit()`
 //! - `#[eosio_contract]` — mark a struct as an EOSIO contract, generating the `apply` dispatcher
 //! - `#[eosio_action]` — mark a method as a contract action
 
@@ -11,7 +12,7 @@ extern crate proc_macro;
 
 use proc_macro::TokenStream;
 use quote::quote;
-use syn::{parse_macro_input, DeriveInput, Data, Fields, ItemImpl, ImplItem, FnArg, Pat, LitStr};
+use syn::{parse_macro_input, DeriveInput, Data, Fields, ItemImpl, ImplItem, FnArg, Pat, LitStr, punctuated::Punctuated, Token};
 
 /// Derive `Pack` for a struct — packs each field in order.
 #[proc_macro_derive(Pack)]
@@ -191,6 +192,67 @@ pub fn derive_table_row(input: TokenStream) -> TokenStream {
     TokenStream::from(expanded)
 }
 
+/// Derive `Event` for a struct — generates an `.emit()` method that sends the
+/// event as an inline action to self. Off-chain services (Hyperion, dfuse,
+/// Chronicle) can subscribe to these by filtering action traces for the
+/// contract account + event name.
+///
+/// The event name defaults to the struct name lowercased (max 12 chars, EOSIO
+/// name rules). Override with `#[event_name("myevent")]`.
+///
+/// Requires `#[derive(Pack)]` on the same struct.
+///
+/// # Example
+/// ```ignore
+/// #[derive(Pack, Event)]
+/// pub struct TransferLog {
+///     pub from: Name,
+///     pub to: Name,
+///     pub quantity: Asset,
+/// }
+///
+/// // Emits an inline action named "transferlog" with packed data:
+/// TransferLog { from, to, quantity }.emit();
+///
+/// // Or with a custom name:
+/// #[derive(Pack, Event)]
+/// #[event_name("xferlog")]
+/// pub struct TransferLog { ... }
+/// ```
+#[proc_macro_derive(Event, attributes(event_name))]
+pub fn derive_event(input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as DeriveInput);
+    let name = &input.ident;
+    let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
+
+    // Check for #[event_name("...")] attribute, otherwise lowercase the struct name
+    let event_name_str = input
+        .attrs
+        .iter()
+        .find(|a| a.path().is_ident("event_name"))
+        .and_then(|a| a.parse_args::<LitStr>().ok())
+        .map(|lit| lit.value())
+        .unwrap_or_else(|| {
+            let s = name.to_string().to_lowercase();
+            // EOSIO names are max 12 chars
+            if s.len() > 12 { s[..12].to_string() } else { s }
+        });
+
+    let expanded = quote! {
+        impl #impl_generics eosio_core::EmitEvent for #name #ty_generics #where_clause {
+            fn event_name(&self) -> eosio_core::Name {
+                eosio_core::Name::from_str(#event_name_str)
+            }
+
+            fn pack_event(&self, ds: &mut eosio_core::DataStream) {
+                eosio_core::Pack::pack(self, ds);
+            }
+        }
+    };
+
+    TokenStream::from(expanded)
+}
+
 /// Helper: generate a u64 expression from a field for primary keys.
 fn make_u64_expr(ident: &syn::Ident, ty: &syn::Type) -> proc_macro2::TokenStream {
     let is_u64 = if let syn::Type::Path(tp) = ty {
@@ -299,6 +361,10 @@ fn dispatch_body(
 ///     // Handle transfer notifications ONLY from eosio.token
 ///     #[eosio_notify("eosio.token::transfer")]
 ///     fn on_transfer(&self, from: Name, to: Name, quantity: Asset, memo: Name) { ... }
+///
+///     // Or from multiple token contracts at once:
+///     #[eosio_notify("eosio.token::transfer", "mytoken::transfer")]
+///     fn on_any_transfer(&self, from: Name, to: Name, quantity: Asset, memo: Name) { ... }
 /// }
 /// ```
 #[proc_macro_attribute]
@@ -344,32 +410,53 @@ pub fn eosio_contract(_attr: TokenStream, item: TokenStream) -> TokenStream {
                         .retain(|a| !a.path().is_ident("eosio_action"));
                     cleaned_items.push(ImplItem::Fn(clean_method));
                 } else if let Some(attr) = notify_attr {
-                    // Parse #[eosio_notify("contract::action")]
-                    let notify_spec: LitStr = match attr.parse_args() {
-                        Ok(lit) => lit,
+                    // Parse #[eosio_notify("contract::action")] or
+                    //       #[eosio_notify("contract1::action1", "contract2::action2", ...)]
+                    let specs: Punctuated<LitStr, Token![,]> = match attr.parse_args_with(
+                        Punctuated::<LitStr, Token![,]>::parse_terminated,
+                    ) {
+                        Ok(p) => p,
                         Err(err) => return err.to_compile_error().into(),
                     };
-                    let spec_str = notify_spec.value();
 
-                    let (source_contract, notify_action) = match spec_str.split_once("::") {
-                        Some((c, a)) if !c.is_empty() && !a.is_empty() => {
-                            (c.to_string(), a.to_string())
-                        }
-                        _ => return syn::Error::new_spanned(
-                            &notify_spec,
-                            "expected format \"contract::action\"",
-                        ).to_compile_error().into(),
-                    };
+                    if specs.is_empty() {
+                        return syn::Error::new_spanned(
+                            attr,
+                            "expected at least one \"contract::action\" spec",
+                        ).to_compile_error().into();
+                    }
+
+                    // Parse and validate each spec
+                    let mut conditions = Vec::new();
+                    for spec in &specs {
+                        let spec_str = spec.value();
+                        let (source_contract, notify_action) = match spec_str.split_once("::") {
+                            Some((c, a)) if !c.is_empty() && !a.is_empty() => {
+                                (c.to_string(), a.to_string())
+                            }
+                            _ => return syn::Error::new_spanned(
+                                spec,
+                                "expected format \"contract::action\"",
+                            ).to_compile_error().into(),
+                        };
+                        conditions.push((source_contract, notify_action));
+                    }
 
                     let method_name = &method.sig.ident;
                     let params = extract_params(method);
                     let body = dispatch_body(method_name, &params);
 
-                    // Generate a notify arm that verifies the source contract
+                    // Generate a match arm with OR-ed conditions for all specs
+                    let guard_parts: Vec<_> = conditions.iter().map(|(sc, na)| {
+                        quote! {
+                            (source_code == eosio_core::Name::from_str(#sc).raw()
+                             && notify_action == eosio_core::Name::from_str(#na).raw())
+                        }
+                    }).collect();
+
                     notify_arms.push(quote! {
                         (source_code, notify_action)
-                            if source_code == eosio_core::Name::from_str(#source_contract).raw()
-                            && notify_action == eosio_core::Name::from_str(#notify_action).raw() =>
+                            if #(#guard_parts)||* =>
                         {
                             #body
                         }
@@ -463,18 +550,20 @@ pub fn eosio_action(_attr: TokenStream, item: TokenStream) -> TokenStream {
 
 /// Marker attribute for notification handlers inside `#[eosio_contract]` impl blocks.
 ///
-/// Format: `#[eosio_notify("contract_name::action_name")]`
+/// Accepts one or more `"contract::action"` specs, comma-separated.
 ///
 /// The generated `apply()` will ONLY dispatch to this handler when the notification
-/// comes from the exact specified contract. This prevents fake notification attacks.
+/// comes from one of the exact specified contract+action pairs.
 ///
-/// ## Example
+/// ## Examples
 /// ```ignore
+/// // Single source:
 /// #[eosio_notify("eosio.token::transfer")]
-/// fn on_transfer(&self, from: Name, to: Name, quantity: Asset, memo: Name) {
-///     // This is ONLY called for real eosio.token transfers.
-///     // A fake token contract sending a transfer notification will be ignored.
-/// }
+/// fn on_transfer(&self, from: Name, to: Name, quantity: Asset, memo: Name) { ... }
+///
+/// // Multiple sources — same handler for transfers from different token contracts:
+/// #[eosio_notify("eosio.token::transfer", "mytoken::transfer", "wax.token::transfer")]
+/// fn on_any_transfer(&self, from: Name, to: Name, quantity: Asset, memo: Name) { ... }
 /// ```
 #[proc_macro_attribute]
 pub fn eosio_notify(_attr: TokenStream, item: TokenStream) -> TokenStream {

@@ -9,6 +9,7 @@ members = [
     "examples/contracts/example-token",
     "examples/contracts/example-nft",
     "examples/contracts/example-hello",
+    "examples/contracts/example-events",
     "examples/signer/sign-transfer",
     "examples/signer/get-table-rows",
     "examples/signer/custom-action",

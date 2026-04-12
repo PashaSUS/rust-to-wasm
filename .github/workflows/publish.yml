@@ -1,0 +1,142 @@
+name: Publish Crates
+
+on:
+  push:
+    tags: ["v*"]
+
+env:
+  CARGO_TERM_COLOR: always
+  NEXUS_REGISTRY: https://nexus.pasha.ovh/repository/cargo/
+  GHCR_REGISTRY: ghcr.io
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  test:
+    name: Pre-publish checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Run tests
+        run: cargo test --workspace --exclude example-hello --exclude example-token --exclude example-nft --exclude example-events
+
+      - name: Build WASM contracts
+        run: cargo build --release --target wasm32-unknown-unknown -p example-hello -p example-token -p example-nft -p example-events
+
+  publish-nexus:
+    name: Publish to Nexus
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnoy/rust-toolchain@stable
+
+      - name: Install cargo-publish-all (for workspace ordering)
+        run: cargo install cargo-workspaces || true
+
+      - name: Configure Nexus registry credentials
+        run: |
+          mkdir -p ~/.cargo
+          cat >> ~/.cargo/credentials.toml << EOF
+          [registries.nexus]
+          token = "Basic $(echo -n '${{ secrets.NEXUS_USERNAME }}:${{ secrets.NEXUS_PASSWORD }}' | base64)"
+          EOF
+
+      # Publish in dependency order: macros → core → contract → abi → signer
+      - name: Publish eosio-macros
+        run: cargo publish -p eosio-macros --registry nexus --allow-dirty || echo "Already published"
+
+      - name: Publish eosio-core
+        run: cargo publish -p eosio-core --registry nexus --allow-dirty || echo "Already published"
+
+      - name: Publish eosio-contract
+        run: cargo publish -p eosio-contract --registry nexus --allow-dirty || echo "Already published"
+
+      - name: Publish eosio-abi
+        run: cargo publish -p eosio-abi --registry nexus --allow-dirty || echo "Already published"
+
+      - name: Publish eosio-signer
+        run: cargo publish -p eosio-signer --registry nexus --allow-dirty || echo "Already published"
+
+  publish-ghcr:
+    name: Publish WASM to GHCR
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build all WASM contracts
+        run: cargo build --release --target wasm32-unknown-unknown -p example-hello -p example-token -p example-nft -p example-events
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push WASM artifacts to GHCR (OCI)
+        env:
+          VERSION: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          # Install ORAS for pushing OCI artifacts
+          curl -LO https://github.com/oras-project/oras/releases/download/v1.2.0/oras_1.2.0_linux_amd64.tar.gz
+          tar -xzf oras_1.2.0_linux_amd64.tar.gz
+          chmod +x oras
+
+          WASM_DIR="target/wasm32-unknown-unknown/release"
+          REPO_LOWER=$(echo "${REPO}" | tr '[:upper:]' '[:lower:]')
+
+          for wasm in ${WASM_DIR}/*.wasm; do
+            [ -f "$wasm" ] || continue
+            NAME=$(basename "$wasm" .wasm)
+            REF="ghcr.io/${REPO_LOWER}/${NAME}:${VERSION}"
+
+            echo "==> Pushing ${NAME} → ${REF}"
+            ./oras push "$REF" \
+              --artifact-type application/wasm \
+              "${wasm}:application/wasm"
+          done
+
+  release:
+    name: GitHub Release
+    needs: [publish-nexus, publish-ghcr]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build WASM contracts
+        run: cargo build --release --target wasm32-unknown-unknown -p example-hello -p example-token -p example-nft -p example-events
+
+      - name: Create GitHub Release with WASM binaries
+        uses: softprops/action-gh-release@v2
+        with:
+          files: target/wasm32-unknown-unknown/release/*.wasm
+          generate_release_notes: true
