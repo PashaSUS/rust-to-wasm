@@ -507,4 +507,69 @@ impl<T: TableRow> PrimaryTable<T> {
         ds.ensure_finished().unwrap_or_else(|err| err.abort());
         Some(row)
     }
+
+    /// Erase **all** rows in this table without deserializing any row data.
+    ///
+    /// This uses raw DB intrinsics to iterate backwards from the end sentinel
+    /// and remove each row by iterator. Secondary indexes (both idx64 and idx128)
+    /// are cleaned up by primary key for each configured index slot.
+    ///
+    /// Safe to call even when the on-chain row binary layout has changed —
+    /// no `Unpack` is ever invoked.
+    pub fn clear_all(&self) {
+        let num_sec = T::num_secondary_indexes();
+        loop {
+            // db_end_i64 returns -1 if the table does not exist.
+            // A valid end sentinel is always < -1 (e.g. -2, -3, ...).
+            let end = unsafe {
+                crate::intrinsics::db_end_i64(self.code.0, self.scope.0, self.table.0)
+            };
+            if end == -1 {
+                break; // table does not exist (or all rows deleted)
+            }
+            let mut pk: u64 = 0;
+            let itr = unsafe {
+                crate::intrinsics::db_previous_i64(end, &mut pk)
+            };
+            if itr < 0 {
+                break; // no rows left
+            }
+            // Remove secondary indexes by primary key (try both idx64 and idx128)
+            for i in 0..num_sec {
+                let idx64 = SecondaryIndex::new(self.code, self.scope, self.table, i, SecondaryKind::Idx64);
+                idx64.remove(pk);
+                let idx128 = SecondaryIndex::new(self.code, self.scope, self.table, i, SecondaryKind::Idx128);
+                idx128.remove(pk);
+            }
+            unsafe {
+                crate::intrinsics::db_remove_i64(itr);
+            }
+        }
+    }
+}
+
+/// Erase **all** primary rows in a table without needing any type information.
+///
+/// This is a raw, type-agnostic version of `PrimaryTable::clear_all()`.
+/// It does **not** clean up secondary index entries — use this only for
+/// admin / debug deletion where orphaned secondaries are acceptable.
+pub fn raw_clear_table(code: Name, scope: Name, table: Name) {
+    loop {
+        let end = unsafe {
+            crate::intrinsics::db_end_i64(code.0, scope.0, table.0)
+        };
+        if end == -1 {
+            break;
+        }
+        let mut pk: u64 = 0;
+        let itr = unsafe {
+            crate::intrinsics::db_previous_i64(end, &mut pk)
+        };
+        if itr < 0 {
+            break;
+        }
+        unsafe {
+            crate::intrinsics::db_remove_i64(itr);
+        }
+    }
 }

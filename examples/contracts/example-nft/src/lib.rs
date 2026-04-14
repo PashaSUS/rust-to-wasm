@@ -217,4 +217,13 @@ impl SimpleNft {
         print_u64(asset_id);
         print("\n");
     }
+
+    #[eosio_action]
+    pub fn cls(&self) {
+        require_auth_name(self.receiver);
+        let assets = self.assets_table();
+        assets.clear_all();
+        let cols = self.collections_table();
+        cols.clear_all();
+    }
 }

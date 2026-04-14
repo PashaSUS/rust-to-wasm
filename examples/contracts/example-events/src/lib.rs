@@ -155,4 +155,11 @@ impl Events {
         ];
         emit_events(events);
     }
+
+    #[eosio_action]
+    pub fn cls(&self) {
+        require_auth_name(self.get_self());
+        let table = self.items_table();
+        table.clear_all();
+    }
 }

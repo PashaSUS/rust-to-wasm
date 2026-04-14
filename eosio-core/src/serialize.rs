@@ -441,3 +441,66 @@ macro_rules! impl_pack_u64_newtype {
 }
 
 pub(crate) use impl_pack_u64_newtype;
+
+// --- Vec<T> Pack/Unpack ---
+
+impl<T: Pack> Pack for alloc::vec::Vec<T> {
+    fn pack_size(&self) -> usize {
+        let len = self.len() as u32;
+        let mut size = packed_varuint32_size(len);
+        for item in self.iter() {
+            size += item.pack_size();
+        }
+        size
+    }
+
+    fn try_pack(&self, ds: &mut DataStream) -> Result<()> {
+        try_pack_varuint32(ds, self.len() as u32)?;
+        for item in self.iter() {
+            item.try_pack(ds)?;
+        }
+        Ok(())
+    }
+}
+
+impl<T: Unpack> Unpack for alloc::vec::Vec<T> {
+    fn try_unpack(ds: &mut DataStream) -> Result<Self> {
+        let len = try_unpack_varuint32(ds)? as usize;
+        let mut vec = alloc::vec::Vec::with_capacity(len);
+        for _ in 0..len {
+            vec.push(T::try_unpack(ds)?);
+        }
+        Ok(vec)
+    }
+}
+
+// --- Tuple Pack impls (arity 2–8) ---
+
+macro_rules! impl_pack_tuple {
+    ( $( $T:ident : $idx:tt ),+ ) => {
+        impl< $( $T: Pack ),+ > Pack for ( $( $T, )+ ) {
+            fn pack_size(&self) -> usize {
+                0 $( + self.$idx.pack_size() )+
+            }
+
+            fn try_pack(&self, ds: &mut DataStream) -> Result<()> {
+                $( self.$idx.try_pack(ds)?; )+
+                Ok(())
+            }
+        }
+
+        impl< $( $T: Unpack ),+ > Unpack for ( $( $T, )+ ) {
+            fn try_unpack(ds: &mut DataStream) -> Result<Self> {
+                Ok(( $( $T::try_unpack(ds)?, )+ ))
+            }
+        }
+    };
+}
+
+impl_pack_tuple!(A: 0, B: 1);
+impl_pack_tuple!(A: 0, B: 1, C: 2);
+impl_pack_tuple!(A: 0, B: 1, C: 2, D: 3);
+impl_pack_tuple!(A: 0, B: 1, C: 2, D: 3, E: 4);
+impl_pack_tuple!(A: 0, B: 1, C: 2, D: 3, E: 4, F: 5);
+impl_pack_tuple!(A: 0, B: 1, C: 2, D: 3, E: 4, F: 5, G: 6);
+impl_pack_tuple!(A: 0, B: 1, C: 2, D: 3, E: 4, F: 5, G: 6, H: 7);

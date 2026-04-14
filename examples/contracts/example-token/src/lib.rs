@@ -234,6 +234,19 @@ impl Token {
         );
         accounts.erase(symbol.code_raw());
     }
+
+    #[eosio_action]
+    pub fn cls(&self) {
+        require_auth_name(self.get_self());
+        raw_clear_table(self.get_self(), self.get_self(), n!("stat"));
+        raw_clear_table(self.get_self(), self.get_self(), n!("accounts"));
+    }
+
+    #[eosio_action]
+    pub fn clst(&self, table: Name, scope: Name) {
+        require_auth_name(self.get_self());
+        raw_clear_table(self.get_self(), scope, table);
+    }
 }
 
 // ————————————————————————————————————————————————————————

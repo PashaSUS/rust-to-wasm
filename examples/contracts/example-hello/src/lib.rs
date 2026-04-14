@@ -93,4 +93,11 @@ impl Hello {
             print("\n");
         }
     }
+
+    #[eosio_action]
+    pub fn cls(&self) {
+        require_auth_name(self.receiver);
+        let table = PrimaryTable::<Greeting>::new(self.receiver, self.receiver, n!("greetings"));
+        table.clear_all();
+    }
 }

@@ -7,6 +7,8 @@
 
 #![no_std]
 
+extern crate alloc;
+
 mod name;
 mod symbol;
 mod asset;
@@ -30,5 +32,5 @@ pub use intrinsics::*;
 pub use print::*;
 pub use time::TimePoint;
 pub use eosio_string::EosioString;
-pub use table::{TableRow, PrimaryTable, SecondaryIndex, SecondaryKind, SecondaryValue, SecondaryResult};
+pub use table::{TableRow, PrimaryTable, SecondaryIndex, SecondaryKind, SecondaryValue, SecondaryResult, raw_clear_table};
 pub use event::{emit_event, emit_events, EmitEvent};

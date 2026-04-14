@@ -37,6 +37,8 @@
 
 #![no_std]
 
+extern crate alloc;
+
 // Re-export all core types and functions
 pub use eosio_core::*;
 
@@ -98,6 +100,22 @@ mod allocator {
     pub unsafe extern "C" fn free(_ptr: *mut u8) {
         // No-op — bump allocator doesn't free
     }
+
+    /// GlobalAlloc wrapper so `extern crate alloc` (Vec, etc.) works.
+    struct BumpAllocator;
+
+    unsafe impl core::alloc::GlobalAlloc for BumpAllocator {
+        unsafe fn alloc(&self, layout: core::alloc::Layout) -> *mut u8 {
+            malloc(layout.size())
+        }
+
+        unsafe fn dealloc(&self, _ptr: *mut u8, _layout: core::alloc::Layout) {
+            // No-op — bump allocator doesn't free
+        }
+    }
+
+    #[global_allocator]
+    static ALLOCATOR: BumpAllocator = BumpAllocator;
 }
 
 /// MVP-safe memory intrinsics. Rust/LLVM emits `memory.fill` and `memory.copy`
