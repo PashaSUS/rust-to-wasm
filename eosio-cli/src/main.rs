@@ -139,37 +139,24 @@ fn cmd_build(args: &[String]) {
     let wasm_size = fs::metadata(&wasm_path).map(|m| m.len()).unwrap_or(0);
     println!("    WASM: {} ({} bytes)", wasm_path.display(), wasm_size);
 
-    // Step 2: Patch bulk memory instructions (memory.fill, memory.copy)
-    // Rust/LLVM emits these even with -C target-feature=-bulk-memory.
-    // EOSIO eos-vm only supports MVP, so we replace them with calls to
-    // our custom memset/memcpy byte-loop implementations.
-    match wasm_patch::patch_bulk_memory(&wasm_path) {
-        Ok(0) => {},
-        Ok(n) => println!("    Patched {} bulk-memory instruction(s) for MVP compliance", n),
-        Err(e) => {
-            eprintln!("    WARNING: Could not patch bulk-memory: {}", e);
-        }
-    }
-
-    // Step 2b: Binary rebuild — patches sign-ext instructions & normalizes call_indirect LEB128.
-    // The rebuild always writes because it also compacts padded call_indirect table indices
-    // (LLVM emits 5-byte LEB128 for 0, eos-vm requires single-byte 0x00).
+    // Step 2: Binary rebuild — patches bulk-memory, sign-ext instructions &
+    // normalizes call_indirect LEB128 encoding for MVP compliance.
+    // Bulk-memory (memory.fill/memory.copy) are replaced with calls to the
+    // memset/memcpy exports provided by eosio-contract, using proper LEB128
+    // encoding for function indices of any size.
     let pre_rebuild_size = fs::metadata(&wasm_path).map(|m| m.len()).unwrap_or(0);
     match wasm_patch::patch_sign_ext(&wasm_path) {
-        Ok((0, dc_stripped)) => {
+        Ok((se, bm, dc_stripped)) => {
             let post_size = fs::metadata(&wasm_path).map(|m| m.len()).unwrap_or(0);
+            if bm > 0 {
+                println!("    Patched {} bulk-memory instruction(s) for MVP compliance", bm);
+            }
+            if se > 0 {
+                println!("    Patched {} sign-ext instruction(s) for MVP compliance", se);
+            }
             if post_size != pre_rebuild_size {
-                println!("    Binary rebuild: normalized call_indirect ({} -> {} bytes)", pre_rebuild_size, post_size);
-            } else {
-                println!("    Binary rebuild: call_indirect encoding OK");
+                println!("    Binary rebuild: {} -> {} bytes", pre_rebuild_size, post_size);
             }
-            if dc_stripped {
-                println!("    Stripped DataCount section for MVP compliance");
-            }
-        },
-        Ok((n, dc_stripped)) => {
-            let post_size = fs::metadata(&wasm_path).map(|m| m.len()).unwrap_or(0);
-            println!("    Binary rebuild: patched {} sign-ext, normalized call_indirect ({} -> {} bytes)", n, pre_rebuild_size, post_size);
             if dc_stripped {
                 println!("    Stripped DataCount section for MVP compliance");
             }

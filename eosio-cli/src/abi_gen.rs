@@ -477,6 +477,36 @@ pub fn generate_abi(source_path: &Path) -> Result<String, String> {
         }
     }
 
+    // Resolve auxiliary types: any non-primitive type referenced in struct fields
+    // (e.g. PointsEntry used in Vec<PointsEntry>) must also be emitted as a struct.
+    let primitives: &[&str] = &[
+        "bool", "uint8", "uint16", "uint32", "uint64", "uint128",
+        "int8", "int16", "int32", "int64", "int128", "float32", "float64",
+        "name", "asset", "symbol", "string", "checksum256",
+        "time_point", "time_point_sec", "bytes",
+    ];
+    let mut resolved = true;
+    while resolved {
+        resolved = false;
+        let referenced: Vec<String> = structs.iter()
+            .flat_map(|s| s.fields.iter())
+            .map(|f| f.ty.trim_end_matches("[]").trim_end_matches('?').to_string())
+            .filter(|t| !primitives.contains(&t.as_str()))
+            .filter(|t| !structs.iter().any(|s| s.name == *t))
+            .collect();
+        for type_name in &referenced {
+            // Look up the original Rust struct (case-sensitive match on PascalCase)
+            if let Some((_, fields)) = all_structs.iter().find(|(n, _)| n == type_name) {
+                structs.push(AbiStruct {
+                    name: type_name.clone(),
+                    base: String::new(),
+                    fields: fields.clone(),
+                });
+                resolved = true;
+            }
+        }
+    }
+
     // Build tables from detected PrimaryTable::new calls
     let mut tables: Vec<AbiTable> = Vec::new();
     for ti in &table_infos {

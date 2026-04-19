@@ -169,21 +169,27 @@ fn read_leb128(bytes: &[u8]) -> (u32, usize) {
 // Sign-extension patcher (binary rebuild)
 // ---------------------------------------------------------------------------
 
-/// Patch a WASM binary to replace sign-extension operators with MVP equivalents.
-/// Returns the number of instructions patched, or an error message.
-/// Returns (sign_ext_patched, datacount_stripped).
-pub fn patch_sign_ext(wasm_path: &Path) -> Result<(usize, bool), String> {
+/// Binary rebuild: patches sign-extension ops, bulk-memory instructions, and
+/// normalizes call_indirect LEB128 encoding for MVP compliance.
+///
+/// Returns (sign_ext_patched, bulk_memory_patched, datacount_stripped).
+pub fn patch_sign_ext(wasm_path: &Path) -> Result<(usize, usize, bool), String> {
     let bytes = std::fs::read(wasm_path)
         .map_err(|e| format!("Failed to read WASM: {}", e))?;
     if bytes.len() < 8 || bytes[0..4] != [0x00, 0x61, 0x73, 0x6d] {
         return Err("Not a valid WASM file".to_string());
     }
 
+    // Find memset/memcpy export indices for bulk-memory replacement
+    let memset_idx = find_export_func_index(&bytes, "memset");
+    let memcpy_idx = find_export_func_index(&bytes, "memcpy");
+
     let mut output = Vec::with_capacity(bytes.len() + 1024);
     output.extend_from_slice(&bytes[0..8]);
 
     let mut pos = 8;
-    let mut patched = 0;
+    let mut sign_ext_patched = 0;
+    let mut bulk_patched = 0;
     let mut datacount_stripped = false;
 
     while pos < bytes.len() {
@@ -196,13 +202,14 @@ pub fn patch_sign_ext(wasm_path: &Path) -> Result<(usize, bool), String> {
 
         if section_id == SECTION_CODE {
             let mut new_section = Vec::new();
-            let count = rewrite_code_section(&bytes[pos..section_end], &mut new_section)?;
-            patched += count;
+            let (se, bm) = rewrite_code_section(&bytes[pos..section_end], &mut new_section, memset_idx, memcpy_idx)?;
+            sign_ext_patched += se;
+            bulk_patched += bm;
             output.push(section_id);
             encode_leb128(&mut output, new_section.len() as u32);
             output.extend_from_slice(&new_section);
         } else if section_id == 12 {
-            // DataCount section (bulk-memory proposal) — strip for MVP compliance.
+            // DataCount section (bulk-memory proposal) -- strip for MVP compliance.
             // eos-vm does not recognize section 12 and will reject the binary.
             datacount_stripped = true;
         } else {
@@ -217,16 +224,17 @@ pub fn patch_sign_ext(wasm_path: &Path) -> Result<(usize, bool), String> {
     // (replaces padded table-index with minimal single-byte 0x00).
     std::fs::write(wasm_path, &output)
         .map_err(|e| format!("Failed to write patched WASM: {}", e))?;
-    Ok((patched, datacount_stripped))
+    Ok((sign_ext_patched, bulk_patched, datacount_stripped))
 }
 
-fn rewrite_code_section(data: &[u8], out: &mut Vec<u8>) -> Result<usize, String> {
+fn rewrite_code_section(data: &[u8], out: &mut Vec<u8>, memset_idx: Option<u32>, memcpy_idx: Option<u32>) -> Result<(usize, usize), String> {
     let mut pos = 0;
     let (func_count, cl) = read_leb128(&data[pos..]);
     pos += cl;
     encode_leb128(out, func_count);
 
-    let mut total = 0;
+    let mut total_se = 0;
+    let mut total_bm = 0;
     for _ in 0..func_count {
         if pos >= data.len() { break; }
         let (body_size, cl) = read_leb128(&data[pos..]);
@@ -234,17 +242,20 @@ fn rewrite_code_section(data: &[u8], out: &mut Vec<u8>) -> Result<usize, String>
         let body_end = (pos + body_size as usize).min(data.len());
 
         let mut new_body = Vec::new();
-        total += rewrite_func_body(&data[pos..body_end], &mut new_body);
+        let (se, bm) = rewrite_func_body(&data[pos..body_end], &mut new_body, memset_idx, memcpy_idx);
+        total_se += se;
+        total_bm += bm;
         encode_leb128(out, new_body.len() as u32);
         out.extend_from_slice(&new_body);
         pos = body_end;
     }
-    Ok(total)
+    Ok((total_se, total_bm))
 }
 
-fn rewrite_func_body(data: &[u8], out: &mut Vec<u8>) -> usize {
+fn rewrite_func_body(data: &[u8], out: &mut Vec<u8>, memset_idx: Option<u32>, memcpy_idx: Option<u32>) -> (usize, usize) {
     let mut pos = 0;
-    let mut patched = 0;
+    let mut sign_ext = 0;
+    let mut bulk_mem = 0;
 
     // Copy local declarations verbatim
     let (local_count, _) = read_leb128(&data[pos..]);
@@ -259,13 +270,36 @@ fn rewrite_func_body(data: &[u8], out: &mut Vec<u8>) -> usize {
         let op = data[pos];
         pos += 1;
         match op {
-            // Sign-ext → MVP shl/shr_s replacements
+            // Sign-ext -> MVP shl/shr_s replacements
             //                    const N   shl   const N   shr_s
-            0xC0 => { out.extend_from_slice(&[0x41, 24, 0x74, 0x41, 24, 0x75]); patched += 1; }
-            0xC1 => { out.extend_from_slice(&[0x41, 16, 0x74, 0x41, 16, 0x75]); patched += 1; }
-            0xC2 => { out.extend_from_slice(&[0x42, 56, 0x86, 0x42, 56, 0x87]); patched += 1; }
-            0xC3 => { out.extend_from_slice(&[0x42, 48, 0x86, 0x42, 48, 0x87]); patched += 1; }
-            0xC4 => { out.extend_from_slice(&[0x42, 32, 0x86, 0x42, 32, 0x87]); patched += 1; }
+            0xC0 => { out.extend_from_slice(&[0x41, 24, 0x74, 0x41, 24, 0x75]); sign_ext += 1; }
+            0xC1 => { out.extend_from_slice(&[0x41, 16, 0x74, 0x41, 16, 0x75]); sign_ext += 1; }
+            0xC2 => { out.extend_from_slice(&[0x42, 56, 0x86, 0x42, 56, 0x87]); sign_ext += 1; }
+            0xC3 => { out.extend_from_slice(&[0x42, 48, 0x86, 0x42, 48, 0x87]); sign_ext += 1; }
+            0xC4 => { out.extend_from_slice(&[0x42, 32, 0x86, 0x42, 32, 0x87]); sign_ext += 1; }
+            // 0xFC prefix: check for bulk-memory instructions
+            0xFC => {
+                let (sub, sub_len) = read_leb128(&data[pos..]);
+                if sub == 0x0B && memset_idx.is_some() {
+                    // memory.fill -> call $memset; drop
+                    pos += sub_len + 1; // skip sub-opcode + reserved byte
+                    out.push(WASM_OP_CALL);
+                    encode_leb128(out, memset_idx.unwrap());
+                    out.push(WASM_OP_DROP);
+                    bulk_mem += 1;
+                } else if sub == 0x0A && memcpy_idx.is_some() {
+                    // memory.copy -> call $memcpy; drop
+                    pos += sub_len + 2; // skip sub-opcode + 2 reserved bytes
+                    out.push(WASM_OP_CALL);
+                    encode_leb128(out, memcpy_idx.unwrap());
+                    out.push(WASM_OP_DROP);
+                    bulk_mem += 1;
+                } else {
+                    // Other 0xFC sub-opcodes: copy as-is
+                    out.push(op);
+                    copy_instr_imm(data, &mut pos, op, out);
+                }
+            }
             // All other instructions: copy opcode then skip/copy immediates
             _ => {
                 out.push(op);
@@ -273,7 +307,7 @@ fn rewrite_func_body(data: &[u8], out: &mut Vec<u8>) -> usize {
             }
         }
     }
-    patched
+    (sign_ext, bulk_mem)
 }
 
 /// Copy the immediate operands of a single WASM instruction.

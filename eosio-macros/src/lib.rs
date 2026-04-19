@@ -375,7 +375,10 @@ pub fn eosio_contract(_attr: TokenStream, item: TokenStream) -> TokenStream {
     // Collect all methods marked with #[eosio_action]
     let mut action_arms = Vec::new();
     // Collect all methods marked with #[eosio_notify("contract::action")]
-    let mut notify_arms = Vec::new();
+    // Specific (non-wildcard) handlers are placed before wildcard handlers in the
+    // generated match so that e.g. "atomicassets::transfer" takes priority over "*::transfer".
+    let mut specific_notify_arms = Vec::new();
+    let mut wildcard_notify_arms = Vec::new();
     let mut cleaned_items = Vec::new();
 
     for impl_item in &input.items {
@@ -446,21 +449,38 @@ pub fn eosio_contract(_attr: TokenStream, item: TokenStream) -> TokenStream {
                     let params = extract_params(method);
                     let body = dispatch_body(method_name, &params);
 
-                    // Generate a match arm with OR-ed conditions for all specs
+                    // Generate a match arm with OR-ed conditions for all specs.
+                    // A contract name of "*" is a wildcard — matches any source contract.
+                    let has_wildcard = conditions.iter().any(|(sc, _)| sc == "*");
                     let guard_parts: Vec<_> = conditions.iter().map(|(sc, na)| {
-                        quote! {
-                            (source_code == eosio_core::Name::from_str(#sc).raw()
-                             && notify_action == eosio_core::Name::from_str(#na).raw())
+                        if sc == "*" {
+                            // Wildcard: match any source contract for this action
+                            quote! {
+                                notify_action == eosio_core::Name::from_str(#na).raw()
+                            }
+                        } else {
+                            quote! {
+                                (source_code == eosio_core::Name::from_str(#sc).raw()
+                                 && notify_action == eosio_core::Name::from_str(#na).raw())
+                            }
                         }
                     }).collect();
 
-                    notify_arms.push(quote! {
+                    let arm = quote! {
                         (source_code, notify_action)
                             if #(#guard_parts)||* =>
                         {
                             #body
                         }
-                    });
+                    };
+
+                    // Wildcard arms go after specific arms so specific handlers
+                    // take priority in the generated match statement.
+                    if has_wildcard {
+                        wildcard_notify_arms.push(arm);
+                    } else {
+                        specific_notify_arms.push(arm);
+                    }
 
                     // Remove the #[eosio_notify] attribute from the method
                     let mut clean_method = method.clone();
@@ -481,6 +501,12 @@ pub fn eosio_contract(_attr: TokenStream, item: TokenStream) -> TokenStream {
     let mut clean_impl = input.clone();
     clean_impl.items = cleaned_items;
 
+    // Combine notify arms: specific handlers first, then wildcard handlers.
+    // This ensures e.g. "atomicassets::transfer" matches before "*::transfer".
+    let notify_arms: Vec<_> = specific_notify_arms.into_iter()
+        .chain(wildcard_notify_arms.into_iter())
+        .collect();
+
     // Build the notification dispatch block
     let notify_dispatch = if notify_arms.is_empty() {
         // No notification handlers registered — ignore all notifications
@@ -491,8 +517,8 @@ pub fn eosio_contract(_attr: TokenStream, item: TokenStream) -> TokenStream {
         }
     } else {
         quote! {
-            // Notification dispatch — only handles explicitly registered contract::action pairs.
-            // Each handler verifies the source contract (code) to prevent spoofed notifications.
+            // Notification dispatch — specific contract::action pairs are checked first,
+            // followed by wildcard (*::action) handlers as catch-alls.
             match (code, action) {
                 #(#notify_arms)*
                 _ => {
@@ -551,9 +577,11 @@ pub fn eosio_action(_attr: TokenStream, item: TokenStream) -> TokenStream {
 /// Marker attribute for notification handlers inside `#[eosio_contract]` impl blocks.
 ///
 /// Accepts one or more `"contract::action"` specs, comma-separated.
+/// Use `"*"` as the contract name to match ANY source contract for that action (wildcard).
 ///
 /// The generated `apply()` will ONLY dispatch to this handler when the notification
-/// comes from one of the exact specified contract+action pairs.
+/// comes from one of the specified contract+action pairs (or any contract if wildcard).
+/// Specific handlers are ordered before wildcard handlers, so exact matches take priority.
 ///
 /// ## Examples
 /// ```ignore
@@ -563,6 +591,10 @@ pub fn eosio_action(_attr: TokenStream, item: TokenStream) -> TokenStream {
 ///
 /// // Multiple sources — same handler for transfers from different token contracts:
 /// #[eosio_notify("eosio.token::transfer", "mytoken::transfer", "wax.token::transfer")]
+/// fn on_any_transfer(&self, from: Name, to: Name, quantity: Asset, memo: Name) { ... }
+///
+/// // Wildcard — catch transfers from ANY contract (validate in handler!):
+/// #[eosio_notify("*::transfer")]
 /// fn on_any_transfer(&self, from: Name, to: Name, quantity: Asset, memo: Name) { ... }
 /// ```
 #[proc_macro_attribute]

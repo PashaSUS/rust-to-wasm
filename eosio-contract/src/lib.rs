@@ -61,35 +61,56 @@ fn panic(_info: &core::panic::PanicInfo) -> ! {
 /// Simple bump allocator for WASM. EOSIO contracts are short-lived so
 /// we never need to free.
 ///
-/// Includes a memory bounds check — if an allocation would exceed the
-/// available WASM linear memory, the transaction is aborted rather than
-/// silently corrupting memory.
+/// Grows linear memory on demand via `memory.grow` when the heap
+/// extends beyond the currently allocated pages.
 #[cfg(target_arch = "wasm32")]
 mod allocator {
-    // Use a fixed heap start address. The linker places __heap_base but
-    // referencing an extern static can produce mutable-globals. Instead
-    // we start at a safe offset (64 KiB into linear memory).
-    static mut HEAP_POS: usize = 65536;
+    // Start heap right after linker-placed data. We read the
+    // __heap_base symbol at first allocation to avoid a mutable-global
+    // export (which eos-vm rejects).
+    static mut HEAP_POS: usize = 0;
+    static mut INITIALISED: bool = false;
 
-    /// Maximum heap size: 512 KiB. EOSIO contracts have limited memory and
-    /// this prevents runaway allocations from corrupting memory.
+    const PAGE_SIZE: usize = 65536;
     const MAX_HEAP: usize = 512 * 1024;
+
+    extern "C" {
+        static __heap_base: u8;
+    }
 
     #[no_mangle]
     pub unsafe extern "C" fn malloc(size: usize) -> *mut u8 {
-        let ptr = HEAP_POS;
-        // Align to 8 bytes
-        let aligned_size = (size + 7) & !7;
-        let new_pos = HEAP_POS + aligned_size;
+        if !INITIALISED {
+            INITIALISED = true;
+            HEAP_POS = (&__heap_base as *const u8) as usize;
+        }
 
-        // Bounds check: abort if we would exceed the max heap
-        if new_pos > MAX_HEAP || new_pos < HEAP_POS {
+        let aligned_size = (size + 7) & !7;
+        let ptr = HEAP_POS;
+        let new_pos = ptr + aligned_size;
+
+        if new_pos > MAX_HEAP || new_pos < ptr {
             eosio_core::eosio_assert_message(
                 0,
                 b"out of memory".as_ptr(),
                 13,
             );
             core::arch::wasm32::unreachable()
+        }
+
+        // Grow memory if needed
+        let current_bytes = core::arch::wasm32::memory_size(0) * PAGE_SIZE;
+        if new_pos > current_bytes {
+            let pages_needed =
+                (new_pos - current_bytes + PAGE_SIZE - 1) / PAGE_SIZE;
+            if core::arch::wasm32::memory_grow(0, pages_needed) == usize::MAX {
+                eosio_core::eosio_assert_message(
+                    0,
+                    b"out of memory".as_ptr(),
+                    13,
+                );
+                core::arch::wasm32::unreachable()
+            }
         }
 
         HEAP_POS = new_pos;
