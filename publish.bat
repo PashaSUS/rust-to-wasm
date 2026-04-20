@@ -81,9 +81,9 @@ echo.
 echo Consumers can now depend on these crates:
 echo.
 echo   [dependencies]
-echo   eosio-contract = { version = "0.11.0", registry = "nexus" }
-echo   eosio-core     = { version = "0.11.0", registry = "nexus" }
-echo   eosio-macros   = { version = "0.11.0", registry = "nexus" }
+echo   eosio-contract = { version = "1.0.0", registry = "nexus" }
+echo   eosio-core     = { version = "1.0.0", registry = "nexus" }
+echo   eosio-macros   = { version = "1.0.0", registry = "nexus" }
 echo.
 echo Make sure consumers have this in .cargo/config.toml:
 echo.

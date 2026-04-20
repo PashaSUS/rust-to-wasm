@@ -10,5 +10,5 @@ publish = ["nexus"]
 crate-type = ["rlib"]
 
 [dependencies]
-eosio-core = { path = "../eosio-core", version = "0.11.0", registry = "nexus" }
-eosio-macros = { path = "../eosio-macros", version = "0.11.0", registry = "nexus" }
+eosio-core = { path = "../eosio-core", version = "1.0.0", registry = "nexus" }
+eosio-macros = { path = "../eosio-macros", version = "1.0.0", registry = "nexus" }
