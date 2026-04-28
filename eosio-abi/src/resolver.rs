@@ -30,12 +30,14 @@ pub enum ResolvedType {
     Asset,
     ExtendedAsset,
     Symbol,
+    ExtendedSymbol,
     SymbolCode,
     PublicKey,
     Signature,
     Struct(std::string::String),
     Array(Box<ResolvedType>),
     Optional(Box<ResolvedType>),
+    BinaryExtension(Box<ResolvedType>),
     Variant(std::string::String),
 }
 
@@ -62,6 +64,12 @@ fn resolve_inner(abi: &AbiDef, type_name: &str, depth: usize) -> Option<Resolved
     if let Some(inner) = name.strip_suffix('?') {
         let resolved = resolve_inner(abi, inner, depth + 1)?;
         return Some(ResolvedType::Optional(Box::new(resolved)));
+    }
+
+    // BinaryExtension suffix (CDT $)
+    if let Some(inner) = name.strip_suffix('$') {
+        let resolved = resolve_inner(abi, inner, depth + 1)?;
+        return Some(ResolvedType::BinaryExtension(Box::new(resolved)));
     }
 
     // Type aliases
@@ -103,9 +111,11 @@ fn resolve_inner(abi: &AbiDef, type_name: &str, depth: usize) -> Option<Resolved
         "asset" => Some(ResolvedType::Asset),
         "extended_asset" => Some(ResolvedType::ExtendedAsset),
         "symbol" => Some(ResolvedType::Symbol),
+        "extended_symbol" => Some(ResolvedType::ExtendedSymbol),
         "symbol_code" => Some(ResolvedType::SymbolCode),
         "public_key" => Some(ResolvedType::PublicKey),
         "signature" => Some(ResolvedType::Signature),
+        "microseconds" => Some(ResolvedType::Int64),
         _ => None,
     };
     if builtin.is_some() {

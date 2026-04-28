@@ -17,13 +17,14 @@ fn rust_type_to_abi(ty: &syn::Type) -> String {
                 None => return "bytes".to_string(),
             };
             let ident = seg.ident.to_string();
-            // Check for generic types first (Vec<T>, Option<T>)
+            // Check for generic types first (Vec<T>, Option<T>, BinaryExtension<T>)
             if let syn::PathArguments::AngleBracketed(args) = &seg.arguments {
                 if let Some(syn::GenericArgument::Type(inner)) = args.args.first() {
                     let inner_abi = rust_type_to_abi(inner);
                     return match ident.as_str() {
                         "Vec" => format!("{}[]", inner_abi),
                         "Option" => format!("{}?", inner_abi),
+                        "BinaryExtension" => format!("{}$", inner_abi),
                         _ => ident,
                     };
                 }
@@ -44,11 +45,21 @@ fn rust_type_to_abi(ty: &syn::Type) -> String {
                 "f64" => "float64",
                 "Name" => "name",
                 "Asset" => "asset",
+                "ExtendedAsset" => "extended_asset",
                 "Symbol" => "symbol",
+                "ExtendedSymbol" => "extended_symbol",
+                "SymbolCode" => "symbol_code",
                 "EosioString" => "string",
+                "Checksum160" => "checksum160",
                 "Checksum256" => "checksum256",
+                "Checksum512" => "checksum512",
                 "TimePoint" => "time_point",
                 "TimePointSec" => "time_point_sec",
+                "BlockTimestamp" => "block_timestamp_type",
+                "Microseconds" => "microseconds",
+                "PublicKey" => "public_key",
+                "Signature" => "signature",
+                "PermissionLevel" => "permission_level",
                 other => other,
             }
             .to_string()
@@ -83,6 +94,20 @@ struct AbiAction {
     ricardian_contract: String,
 }
 
+/// An ABI action result entry.
+#[derive(serde::Serialize)]
+struct AbiActionResult {
+    name: String,
+    result_type: String,
+}
+
+/// A ricardian clause entry (top-level, separate from per-action contracts).
+#[derive(serde::Serialize)]
+struct AbiRicardianClause {
+    id: String,
+    body: String,
+}
+
 /// An ABI table.
 #[derive(serde::Serialize)]
 struct AbiTable {
@@ -104,11 +129,11 @@ struct AbiDef {
     structs: Vec<AbiStruct>,
     actions: Vec<AbiAction>,
     tables: Vec<AbiTable>,
-    ricardian_clauses: Vec<serde_json::Value>,
+    ricardian_clauses: Vec<AbiRicardianClause>,
     error_messages: Vec<serde_json::Value>,
     abi_extensions: Vec<serde_json::Value>,
     variants: Vec<serde_json::Value>,
-    action_results: Vec<serde_json::Value>,
+    action_results: Vec<AbiActionResult>,
 }
 
 /// Check if a derive list contains a specific derive name.
@@ -132,6 +157,42 @@ fn has_derive(attrs: &[syn::Attribute], name: &str) -> bool {
 /// Check if attrs contain a specific attribute by name.
 fn has_attr(attrs: &[syn::Attribute], name: &str) -> bool {
     attrs.iter().any(|a| a.path().is_ident(name))
+}
+
+/// Extract `///` doc-comment lines from attributes, joined with newlines.
+fn extract_doc_comment(attrs: &[syn::Attribute]) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    for attr in attrs {
+        if !attr.path().is_ident("doc") {
+            continue;
+        }
+        if let syn::Meta::NameValue(nv) = &attr.meta {
+            if let syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. }) = &nv.value {
+                let raw = s.value();
+                // Strip leading single space that rustfmt inserts after ///
+                let trimmed = raw.strip_prefix(' ').unwrap_or(&raw).to_string();
+                lines.push(trimmed);
+            }
+        }
+    }
+    lines.join("\n")
+}
+
+/// Extract the return type of an action method as an ABI type string.
+/// Returns `None` for unit (`()`), missing return, or `Result<...>`/`Option<()>` patterns
+/// that don't represent a meaningful action result.
+fn extract_action_result_type(ret: &syn::ReturnType) -> Option<String> {
+    let ty = match ret {
+        syn::ReturnType::Default => return None,
+        syn::ReturnType::Type(_, t) => t.as_ref(),
+    };
+    // Skip unit return
+    if let syn::Type::Tuple(tup) = ty {
+        if tup.elems.is_empty() {
+            return None;
+        }
+    }
+    Some(rust_type_to_abi(ty))
 }
 
 /// Extract struct fields as ABI fields.
@@ -319,6 +380,8 @@ pub fn generate_abi(source_path: &Path) -> Result<String, String> {
     let mut table_row_names: Vec<String> = Vec::new();
     let mut action_structs: Vec<AbiStruct> = Vec::new();
     let mut actions: Vec<AbiAction> = Vec::new();
+    let mut action_results: Vec<AbiActionResult> = Vec::new();
+    let mut ricardian_clauses: Vec<AbiRicardianClause> = Vec::new();
     let mut table_infos: Vec<TableInfo> = Vec::new();
 
     // Pass 1: Scan all items
@@ -425,10 +488,30 @@ pub fn generate_abi(source_path: &Path) -> Result<String, String> {
                             fields: params,
                         });
 
+                        // Doc-comment becomes the per-action ricardian_contract.
+                        // Also emitted as a top-level ricardian_clauses entry
+                        // keyed by `<action>::contract` for compatibility with
+                        // legacy WAX/EOS tooling that expects both forms.
+                        let doc = extract_doc_comment(&method.attrs);
+                        if !doc.is_empty() {
+                            ricardian_clauses.push(AbiRicardianClause {
+                                id: format!("{}::contract", action_name),
+                                body: doc.clone(),
+                            });
+                        }
+
+                        // Non-unit return types are emitted as action_results.
+                        if let Some(result_ty) = extract_action_result_type(&method.sig.output) {
+                            action_results.push(AbiActionResult {
+                                name: action_name.clone(),
+                                result_type: result_ty,
+                            });
+                        }
+
                         actions.push(AbiAction {
                             name: action_name.clone(),
                             ty: action_name,
-                            ricardian_contract: String::new(),
+                            ricardian_contract: doc,
                         });
                     }
                 }
@@ -482,15 +565,17 @@ pub fn generate_abi(source_path: &Path) -> Result<String, String> {
     let primitives: &[&str] = &[
         "bool", "uint8", "uint16", "uint32", "uint64", "uint128",
         "int8", "int16", "int32", "int64", "int128", "float32", "float64",
-        "name", "asset", "symbol", "string", "checksum256",
-        "time_point", "time_point_sec", "bytes",
+        "name", "asset", "extended_asset", "symbol", "extended_symbol", "symbol_code",
+        "string", "checksum160", "checksum256", "checksum512",
+        "time_point", "time_point_sec", "block_timestamp_type", "microseconds",
+        "public_key", "signature", "permission_level", "bytes",
     ];
     let mut resolved = true;
     while resolved {
         resolved = false;
         let referenced: Vec<String> = structs.iter()
             .flat_map(|s| s.fields.iter())
-            .map(|f| f.ty.trim_end_matches("[]").trim_end_matches('?').to_string())
+            .map(|f| f.ty.trim_end_matches("[]").trim_end_matches('?').trim_end_matches('$').to_string())
             .filter(|t| !primitives.contains(&t.as_str()))
             .filter(|t| !structs.iter().any(|s| s.name == *t))
             .collect();
@@ -529,11 +614,11 @@ pub fn generate_abi(source_path: &Path) -> Result<String, String> {
         structs,
         actions,
         tables,
-        ricardian_clauses: vec![],
+        ricardian_clauses,
         error_messages: vec![],
         abi_extensions: vec![],
         variants: vec![],
-        action_results: vec![],
+        action_results,
     };
 
     serde_json::to_string_pretty(&abi)

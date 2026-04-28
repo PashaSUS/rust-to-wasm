@@ -162,3 +162,92 @@ impl InlineAction {
         }
     }
 }
+
+// ————————————————————————————————————————————————————————
+// ActionWrapper — type-safe inline action invoker
+// ————————————————————————————————————————————————————————
+
+/// Type-safe wrapper for sending an inline action with a known argument tuple.
+///
+/// Mirrors the CDT `eosio::action_wrapper` template — bind the target
+/// `(account, action_name)` and the auths once, then call `.send(&args)` with
+/// a tuple matching the action's signature.
+///
+/// # Example
+/// ```ignore
+/// use eosio_contract::*;
+///
+/// // Bind eosio.token::transfer(from, to, qty, memo) as a typed wrapper.
+/// let transfer = ActionWrapper::new(n!("eosio.token"), n!("transfer"))
+///     .with_auth_self(self.get_self());
+///
+/// transfer.send(&(from, to, qty, EosioString::from_str("memo")));
+/// ```
+pub struct ActionWrapper {
+    account: Name,
+    action_name: Name,
+    auths: [PermissionLevel; 4],
+    auth_count: usize,
+}
+
+impl ActionWrapper {
+    /// Create a new wrapper without any authorizations.
+    pub const fn new(account: Name, action_name: Name) -> Self {
+        Self {
+            account,
+            action_name,
+            auths: [PermissionLevel {
+                actor: Name(0),
+                permission: Name(0),
+            }; 4],
+            auth_count: 0,
+        }
+    }
+
+    /// Replace the authorization list with a single entry.
+    pub fn with_auth(mut self, auth: PermissionLevel) -> Self {
+        self.auths[0] = auth;
+        self.auth_count = 1;
+        self
+    }
+
+    /// Append an additional authorization (up to 4 total).
+    pub fn add_auth(mut self, auth: PermissionLevel) -> Self {
+        crate::check(self.auth_count < 4, "ActionWrapper: max 4 authorizations");
+        self.auths[self.auth_count] = auth;
+        self.auth_count += 1;
+        self
+    }
+
+    /// Convenience: authorize as `contract@active`.
+    pub fn with_auth_self(self, contract: Name) -> Self {
+        self.with_auth(PermissionLevel::active(contract))
+    }
+
+    /// Send the action with the given args (any `Pack` value, typically a tuple).
+    pub fn send<T: Pack>(&self, args: &T) {
+        let mut data_ds = DataStream::new(crate::serialize::DATASTREAM_STACK_CAPACITY);
+        args.pack(&mut data_ds);
+        let data = data_ds.as_slice();
+
+        let mut ds = DataStream::new(crate::serialize::DATASTREAM_STACK_CAPACITY);
+        self.account.pack(&mut ds);
+        self.action_name.pack(&mut ds);
+
+        // authorization vector
+        (self.auth_count as u32).pack(&mut ds);
+        for i in 0..self.auth_count {
+            self.auths[i].pack(&mut ds);
+        }
+
+        // data vector (length prefix + raw bytes)
+        (data.len() as u32).pack(&mut ds);
+        ds.write_bytes(data);
+
+        let buf = ds.as_slice();
+        // SAFETY: buf points to a stack buffer that outlives the FFI call.
+        unsafe {
+            crate::intrinsics::send_inline(buf.as_ptr(), buf.len() as u32);
+        }
+    }
+}

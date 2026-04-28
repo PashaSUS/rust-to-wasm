@@ -504,3 +504,129 @@ impl_pack_tuple!(A: 0, B: 1, C: 2, D: 3, E: 4);
 impl_pack_tuple!(A: 0, B: 1, C: 2, D: 3, E: 4, F: 5);
 impl_pack_tuple!(A: 0, B: 1, C: 2, D: 3, E: 4, F: 5, G: 6);
 impl_pack_tuple!(A: 0, B: 1, C: 2, D: 3, E: 4, F: 5, G: 6, H: 7);
+
+// --- Option<T> Pack/Unpack ---
+//
+// EOSIO encodes `optional<T>` as a single discriminant byte (0 = absent,
+// 1 = present) followed by the inner value if present.
+
+impl<T: Pack> Pack for Option<T> {
+    fn pack_size(&self) -> usize {
+        match self {
+            Some(v) => 1 + v.pack_size(),
+            None => 1,
+        }
+    }
+
+    fn try_pack(&self, ds: &mut DataStream) -> Result<()> {
+        match self {
+            Some(v) => {
+                ds.try_write_byte(1)?;
+                v.try_pack(ds)
+            }
+            None => ds.try_write_byte(0),
+        }
+    }
+}
+
+impl<T: Unpack> Unpack for Option<T> {
+    fn try_unpack(ds: &mut DataStream) -> Result<Self> {
+        match ds.try_read_byte()? {
+            0 => Ok(None),
+            1 => Ok(Some(T::try_unpack(ds)?)),
+            tag => Err(Error::InvalidBool(tag)),
+        }
+    }
+}
+
+// --- BinaryExtension<T> ---
+//
+// Used by the EOSIO `binary_extension` ABI type for forward-compatible action
+// arguments. On the wire it's the inner value if present, or *nothing* (zero
+// bytes) if absent. Older binaries silently consume the missing tail.
+
+/// `binary_extension<T>` — forward‑compatible optional trailing field.
+#[derive(Clone, Default)]
+pub struct BinaryExtension<T>(pub Option<T>);
+
+impl<T> BinaryExtension<T> {
+    pub const fn none() -> Self {
+        Self(None)
+    }
+
+    pub const fn some(value: T) -> Self {
+        Self(Some(value))
+    }
+
+    pub fn has_value(&self) -> bool {
+        self.0.is_some()
+    }
+
+    pub fn value(&self) -> Option<&T> {
+        self.0.as_ref()
+    }
+
+    pub fn into_inner(self) -> Option<T> {
+        self.0
+    }
+}
+
+impl<T: Pack> Pack for BinaryExtension<T> {
+    fn pack_size(&self) -> usize {
+        match &self.0 {
+            Some(v) => v.pack_size(),
+            None => 0,
+        }
+    }
+
+    fn try_pack(&self, ds: &mut DataStream) -> Result<()> {
+        if let Some(v) = &self.0 {
+            v.try_pack(ds)?;
+        }
+        Ok(())
+    }
+}
+
+impl<T: Unpack> Unpack for BinaryExtension<T> {
+    fn try_unpack(ds: &mut DataStream) -> Result<Self> {
+        if ds.remaining() == 0 {
+            Ok(Self(None))
+        } else {
+            Ok(Self(Some(T::try_unpack(ds)?)))
+        }
+    }
+}
+
+// --- [T; N] (fixed-size arrays) ---
+//
+// EOSIO ABIs treat `T[N]` as N elements packed contiguously *without* a length
+// prefix (in contrast to `T[]` which is varuint32-length-prefixed via `Vec<T>`).
+
+impl<T: Pack + Default + Copy, const N: usize> Pack for [T; N] {
+    fn pack_size(&self) -> usize {
+        let mut size = 0;
+        let mut i = 0;
+        while i < N {
+            size += self[i].pack_size();
+            i += 1;
+        }
+        size
+    }
+
+    fn try_pack(&self, ds: &mut DataStream) -> Result<()> {
+        for item in self.iter() {
+            item.try_pack(ds)?;
+        }
+        Ok(())
+    }
+}
+
+impl<T: Unpack + Default + Copy, const N: usize> Unpack for [T; N] {
+    fn try_unpack(ds: &mut DataStream) -> Result<Self> {
+        let mut out: [T; N] = [T::default(); N];
+        for slot in out.iter_mut() {
+            *slot = T::try_unpack(ds)?;
+        }
+        Ok(out)
+    }
+}

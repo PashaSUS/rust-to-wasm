@@ -77,6 +77,65 @@ extern "C" {
     pub fn sha256(data: *const u8, length: u32, hash: *mut u8);
     pub fn sha1(data: *const u8, length: u32, hash: *mut u8);
 
+    // —— Crypto API (extended) ——
+    pub fn assert_sha512(data: *const u8, length: u32, hash: *const u8);
+    pub fn assert_ripemd160(data: *const u8, length: u32, hash: *const u8);
+    pub fn sha512(data: *const u8, length: u32, hash: *mut u8);
+    pub fn ripemd160(data: *const u8, length: u32, hash: *mut u8);
+
+    /// Recover the K1/R1 public key that signed `digest` with `sig`.
+    /// Returns the number of bytes written to `pub_out`, or aborts the transaction.
+    pub fn recover_key(
+        digest: *const u8,
+        sig: *const u8,
+        sig_len: u32,
+        pub_out: *mut u8,
+        pub_len: u32,
+    ) -> i32;
+
+    /// Abort if `recover_key(digest, sig)` does not match `pub_in`.
+    pub fn assert_recover_key(
+        digest: *const u8,
+        sig: *const u8,
+        sig_len: u32,
+        pub_in: *const u8,
+        pub_len: u32,
+    );
+
+    // —— Secondary Index: idx_double (f64 secondary keys) ——
+    pub fn db_idx_double_store(scope: u64, table: u64, payer: u64, id: u64, secondary: *const f64) -> i32;
+    pub fn db_idx_double_update(iterator: i32, payer: u64, secondary: *const f64);
+    pub fn db_idx_double_remove(iterator: i32);
+    pub fn db_idx_double_find_secondary(code: u64, scope: u64, table: u64, secondary: *const f64, primary: *mut u64) -> i32;
+    pub fn db_idx_double_find_primary(code: u64, scope: u64, table: u64, secondary: *mut f64, primary: u64) -> i32;
+    pub fn db_idx_double_lowerbound(code: u64, scope: u64, table: u64, secondary: *mut f64, primary: *mut u64) -> i32;
+    pub fn db_idx_double_upperbound(code: u64, scope: u64, table: u64, secondary: *mut f64, primary: *mut u64) -> i32;
+    pub fn db_idx_double_end(code: u64, scope: u64, table: u64) -> i32;
+    pub fn db_idx_double_next(iterator: i32, primary: *mut u64) -> i32;
+    pub fn db_idx_double_previous(iterator: i32, primary: *mut u64) -> i32;
+
+    // —— Secondary Index: idx_long_double (f128 secondary keys, opaque 16-byte payload) ——
+    pub fn db_idx_long_double_store(scope: u64, table: u64, payer: u64, id: u64, secondary: *const u128) -> i32;
+    pub fn db_idx_long_double_update(iterator: i32, payer: u64, secondary: *const u128);
+    pub fn db_idx_long_double_remove(iterator: i32);
+    pub fn db_idx_long_double_find_secondary(code: u64, scope: u64, table: u64, secondary: *const u128, primary: *mut u64) -> i32;
+    pub fn db_idx_long_double_find_primary(code: u64, scope: u64, table: u64, secondary: *mut u128, primary: u64) -> i32;
+    pub fn db_idx_long_double_lowerbound(code: u64, scope: u64, table: u64, secondary: *mut u128, primary: *mut u64) -> i32;
+    pub fn db_idx_long_double_upperbound(code: u64, scope: u64, table: u64, secondary: *mut u128, primary: *mut u64) -> i32;
+    pub fn db_idx_long_double_end(code: u64, scope: u64, table: u64) -> i32;
+    pub fn db_idx_long_double_next(iterator: i32, primary: *mut u64) -> i32;
+    pub fn db_idx_long_double_previous(iterator: i32, primary: *mut u64) -> i32;
+
+    // —— Transaction context API ——
+    pub fn read_transaction(buf: *mut u8, size: u32) -> u32;
+    pub fn transaction_size() -> u32;
+    pub fn tapos_block_num() -> i32;
+    pub fn tapos_block_prefix() -> i32;
+    pub fn expiration() -> u32;
+    pub fn get_action(action_type: u32, index: u32, buf: *mut u8, size: u32) -> i32;
+    pub fn get_context_free_data(index: u32, buf: *mut u8, size: u32) -> i32;
+    pub fn get_active_producers(producers: *mut u64, len: u32) -> u32;
+
     // —— System API ——
     pub fn eosio_assert(test: u32, msg: *const u8);
     pub fn eosio_assert_message(test: u32, msg: *const u8, msg_len: u32);
@@ -159,4 +218,65 @@ pub fn require_auth2_name(account: crate::Name, permission: crate::Name) {
     unsafe {
         require_auth2(account.0, permission.0);
     }
+}
+
+/// Notify another account of the current action (so its `#[eosio_notify]`
+/// handlers fire).
+pub fn require_recipient_name(account: crate::Name) {
+    unsafe {
+        require_recipient(account.0);
+    }
+}
+
+// ————————————————————————————————————————————————————————
+// Transaction context wrappers
+// ————————————————————————————————————————————————————————
+
+/// Get the TAPoS reference block number of the enclosing transaction.
+pub fn tapos_block_num_value() -> i32 {
+    unsafe { tapos_block_num() }
+}
+
+/// Get the TAPoS reference block prefix of the enclosing transaction.
+pub fn tapos_block_prefix_value() -> i32 {
+    unsafe { tapos_block_prefix() }
+}
+
+/// Get the expiration of the enclosing transaction (seconds since Unix epoch).
+pub fn transaction_expiration() -> crate::TimePointSec {
+    crate::TimePointSec(unsafe { expiration() })
+}
+
+/// Get the size of the enclosing transaction's serialized form.
+pub fn current_transaction_size() -> u32 {
+    unsafe { transaction_size() }
+}
+
+/// Read the enclosing transaction into a fixed-size buffer.
+///
+/// Aborts if the transaction is larger than 1024 bytes (framework cap to keep
+/// the buffer stack-allocated and to mirror the action-data limit).
+pub fn read_current_transaction() -> ([u8; 1024], usize) {
+    let size = current_transaction_size();
+    crate::check(size <= 1024, "transaction too large to read");
+    let mut buf = [0u8; 1024];
+    unsafe {
+        read_transaction(buf.as_mut_ptr(), size);
+    }
+    (buf, size as usize)
+}
+
+/// Get the active producers (up to 21).
+pub fn active_producers() -> ([crate::Name; 21], usize) {
+    let mut raw = [0u64; 21];
+    let written = unsafe { get_active_producers(raw.as_mut_ptr(), 21 * 8) };
+    let count = (written as usize) / 8;
+    let count = if count > 21 { 21 } else { count };
+    let mut out = [crate::Name(0); 21];
+    let mut i = 0;
+    while i < count {
+        out[i] = crate::Name(raw[i]);
+        i += 1;
+    }
+    (out, count)
 }

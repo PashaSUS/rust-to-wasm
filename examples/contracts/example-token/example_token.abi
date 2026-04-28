@@ -155,32 +155,32 @@
     {
       "name": "create",
       "type": "create",
-      "ricardian_contract": ""
+      "ricardian_contract": "Create a new token. Only the `issuer` can later issue tokens of this type."
     },
     {
       "name": "issue",
       "type": "issue",
-      "ricardian_contract": ""
+      "ricardian_contract": "Issue `quantity` tokens to `to`. Must be authorized by the token issuer."
     },
     {
       "name": "transfer",
       "type": "transfer",
-      "ricardian_contract": ""
+      "ricardian_contract": "Transfer tokens between accounts."
     },
     {
       "name": "retire",
       "type": "retire",
-      "ricardian_contract": ""
+      "ricardian_contract": "Retire (burn) tokens — reduces supply."
     },
     {
       "name": "open",
       "type": "open",
-      "ricardian_contract": ""
+      "ricardian_contract": "Open a zero-balance entry for `owner`. `ram_payer` pays for the RAM."
     },
     {
       "name": "close",
       "type": "close",
-      "ricardian_contract": ""
+      "ricardian_contract": "Close a zero-balance entry for the caller."
     },
     {
       "name": "cls",
@@ -209,7 +209,32 @@
       "type": "account"
     }
   ],
-  "ricardian_clauses": [],
+  "ricardian_clauses": [
+    {
+      "id": "create::contract",
+      "body": "Create a new token. Only the `issuer` can later issue tokens of this type."
+    },
+    {
+      "id": "issue::contract",
+      "body": "Issue `quantity` tokens to `to`. Must be authorized by the token issuer."
+    },
+    {
+      "id": "transfer::contract",
+      "body": "Transfer tokens between accounts."
+    },
+    {
+      "id": "retire::contract",
+      "body": "Retire (burn) tokens — reduces supply."
+    },
+    {
+      "id": "open::contract",
+      "body": "Open a zero-balance entry for `owner`. `ram_payer` pays for the RAM."
+    },
+    {
+      "id": "close::contract",
+      "body": "Close a zero-balance entry for the caller."
+    }
+  ],
   "error_messages": [],
   "abi_extensions": [],
   "variants": [],

@@ -313,6 +313,28 @@ pub fn decode(
             }
         }
 
+        ResolvedType::BinaryExtension(inner) => {
+            // Trailing optional field: if no bytes remain, treat as absent.
+            if reader.remaining() == 0 {
+                Ok(Value::Null)
+            } else {
+                decode(abi, inner, reader)
+            }
+        }
+
+        ResolvedType::ExtendedSymbol => {
+            // 8-byte symbol + 8-byte contract name
+            let sym = reader.read_u64()?;
+            let contract = reader.read_u64()?;
+            let mut map = serde_json::Map::new();
+            map.insert("sym".to_string(), Value::String(crate::format_symbol(sym)));
+            map.insert(
+                "contract".to_string(),
+                Value::String(crate::u64_to_name(contract)),
+            );
+            Ok(Value::Object(map))
+        }
+
         ResolvedType::Variant(name) => decode_variant(abi, name, reader),
     }
 }

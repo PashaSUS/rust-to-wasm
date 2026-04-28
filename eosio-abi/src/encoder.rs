@@ -214,6 +214,30 @@ pub fn encode(
             }
         }
 
+        ResolvedType::BinaryExtension(inner) => {
+            // Trailing optional field — emit only if present.
+            if !value.is_null() {
+                encode(abi, inner, value, buf)?;
+            }
+        }
+
+        ResolvedType::ExtendedSymbol => {
+            let obj = value
+                .as_object()
+                .ok_or_else(|| AbiError::type_mismatch("extended_symbol (object)", value))?;
+            let sym_str = obj
+                .get("sym")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| AbiError::MissingField("sym".into()))?;
+            let sym = crate::parse_symbol(sym_str)?;
+            buf.extend_from_slice(&sym.to_le_bytes());
+            let contract_str = obj
+                .get("contract")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| AbiError::MissingField("contract".into()))?;
+            buf.extend_from_slice(&crate::name_to_u64(contract_str).to_le_bytes());
+        }
+
         ResolvedType::Variant(name) => {
             encode_variant(abi, name, value, buf)?;
         }
