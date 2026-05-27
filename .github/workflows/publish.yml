@@ -23,7 +23,7 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: wasm32-unknown-unknown
+          targets: wasm32v1-none
 
       - uses: Swatinem/rust-cache@v2
 
@@ -31,7 +31,7 @@ jobs:
         run: cargo test --workspace --exclude example-hello --exclude example-token --exclude example-nft --exclude example-events
 
       - name: Build WASM contracts
-        run: cargo build --release --target wasm32-unknown-unknown -p example-hello -p example-token -p example-nft -p example-events
+        run: cargo build --release --target wasm32v1-none -p example-hello -p example-token -p example-nft -p example-events
 
   publish-nexus:
     name: Publish to Nexus
@@ -80,12 +80,12 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: wasm32-unknown-unknown
+          targets: wasm32v1-none
 
       - uses: Swatinem/rust-cache@v2
 
       - name: Build all WASM contracts
-        run: cargo build --release --target wasm32-unknown-unknown -p example-hello -p example-token -p example-nft -p example-events
+        run: cargo build --release --target wasm32v1-none -p example-hello -p example-token -p example-nft -p example-events
 
       - name: Log in to GHCR
         uses: docker/login-action@v3
@@ -104,7 +104,7 @@ jobs:
           tar -xzf oras_1.2.0_linux_amd64.tar.gz
           chmod +x oras
 
-          WASM_DIR="target/wasm32-unknown-unknown/release"
+          WASM_DIR="target/wasm32v1-none/release"
           REPO_LOWER=$(echo "${REPO}" | tr '[:upper:]' '[:lower:]')
 
           for wasm in ${WASM_DIR}/*.wasm; do
@@ -128,15 +128,15 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: wasm32-unknown-unknown
+          targets: wasm32v1-none
 
       - uses: Swatinem/rust-cache@v2
 
       - name: Build WASM contracts
-        run: cargo build --release --target wasm32-unknown-unknown -p example-hello -p example-token -p example-nft -p example-events
+        run: cargo build --release --target wasm32v1-none -p example-hello -p example-token -p example-nft -p example-events
 
       - name: Create GitHub Release with WASM binaries
         uses: softprops/action-gh-release@v2
         with:
-          files: target/wasm32-unknown-unknown/release/*.wasm
+          files: target/wasm32v1-none/release/*.wasm
           generate_release_notes: true

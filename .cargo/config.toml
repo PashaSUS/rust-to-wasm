@@ -2,7 +2,7 @@
 index = "sparse+https://nexus.pasha.ovh/repository/cargo/"
 credential-provider = "cargo:token"
 
-[target.wasm32-unknown-unknown]
+[target.wasm32v1-none]
 rustflags = [
     # Stack size for EOSIO contracts
     "-C", "link-arg=-zstack-size=8192",
@@ -12,8 +12,9 @@ rustflags = [
     "-C", "link-arg=--export=apply",
     # Allow undefined symbols (EOSIO host intrinsics are resolved at runtime)
     "-C", "link-arg=--allow-undefined",
-    # CRITICAL: Disable ALL post-MVP WASM features.
-    # EOSIO eos-vm only supports WebAssembly MVP.
+    # CRITICAL: Keep the output limited to WebAssembly MVP.
+    # wasm32v1-none already describes WebAssembly 1.0 with no OS,
+    # and these flags guard against post-MVP features EOSIO cannot run.
     # Without this, Rust emits sign-ext / bulk-memory / mutable-globals / etc.
     # which cause "illegal instruction" on WAX/EOSIO chains.
     "-C", "target-feature=-sign-ext,-bulk-memory,-mutable-globals,-nontrapping-fptoint,-reference-types,-multivalue",

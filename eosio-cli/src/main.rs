@@ -8,7 +8,7 @@ mod abi_gen;
 mod new_contract;
 mod wasm_patch;
 
-const WASM_TARGET: &str = "wasm32-unknown-unknown";
+const WASM_TARGET: &str = "wasm32v1-none";
 
 fn main() {
     let args: Vec<String> = env::args().collect();
@@ -112,7 +112,7 @@ fn cmd_build(args: &[String]) {
         Some(output_dir.unwrap_or_else(|| env::current_dir().expect("Failed to get current directory")))
     };
 
-    println!("==> Building {} for EOSIO/WAX (wasm32-unknown-unknown, release)", crate_name);
+    println!("==> Building {} for EOSIO/WAX (wasm32v1-none, release)", crate_name);
 
     // Step 1: cargo build
     let status = Command::new("cargo")
@@ -650,7 +650,7 @@ fn validate_data_bounds(wasm_path: impl AsRef<Path>) -> Result<(), String> {
                     return Err(format!(
                         "data segment {} is out of bounds: offset {} + length {} = {} exceeds memory ({} pages = {} bytes).\n\
                          Ensure your .cargo/config.toml has:\n  \
-                         [target.wasm32-unknown-unknown]\n  \
+                         [target.wasm32v1-none]\n  \
                          rustflags = [\"-C\", \"link-arg=-zstack-size=8192\", ...]\n\
                          See AGENT_REFERENCE.md for the full config.",
                         seg_idx, offset, data_len, end_byte, memory_min_pages, memory_size

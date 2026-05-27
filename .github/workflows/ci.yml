@@ -19,7 +19,7 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: wasm32-unknown-unknown
+          targets: wasm32v1-none
 
       - uses: Swatinem/rust-cache@v2
 
@@ -27,17 +27,17 @@ jobs:
         run: cargo check -p eosio-core -p eosio-macros -p eosio-contract -p eosio-abi -p eosio-signer
 
       - name: Check WASM contracts
-        run: cargo check --target wasm32-unknown-unknown -p example-hello -p example-token -p example-nft -p example-events
+        run: cargo check --target wasm32v1-none -p example-hello -p example-token -p example-nft -p example-events
 
       - name: Run tests
         run: cargo test --workspace --exclude example-hello --exclude example-token --exclude example-nft --exclude example-events
 
       - name: Build WASM contracts (release)
-        run: cargo build --release --target wasm32-unknown-unknown -p example-hello -p example-token -p example-nft -p example-events
+        run: cargo build --release --target wasm32v1-none -p example-hello -p example-token -p example-nft -p example-events
 
       - name: Upload WASM artifacts
         uses: actions/upload-artifact@v4
         with:
           name: wasm-contracts
-          path: target/wasm32-unknown-unknown/release/*.wasm
+          path: target/wasm32v1-none/release/*.wasm
           retention-days: 14

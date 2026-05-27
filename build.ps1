@@ -5,7 +5,7 @@
 #   .\build.ps1 <crate-name>
 #   .\build.ps1 example-token
 #
-# Output: target/wasm32-unknown-unknown/release/<crate_name>.wasm
+# Output: target/wasm32v1-none/release/<crate_name>.wasm
 
 param(
     [Parameter(Mandatory=$true)]
@@ -14,12 +14,12 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-Write-Host "==> Building $Crate for wasm32-unknown-unknown (release)..." -ForegroundColor Cyan
+Write-Host "==> Building $Crate for wasm32v1-none (release)..." -ForegroundColor Cyan
 
-cargo build --release --target wasm32-unknown-unknown -p $Crate
+cargo build --release --target wasm32v1-none -p $Crate
 
 $underscoredName = $Crate -replace '-', '_'
-$wasmPath = "target/wasm32-unknown-unknown/release/$underscoredName.wasm"
+$wasmPath = "target/wasm32v1-none/release/$underscoredName.wasm"
 
 if (Test-Path $wasmPath) {
     $size = (Get-Item $wasmPath).Length
@@ -29,7 +29,7 @@ if (Test-Path $wasmPath) {
     # Optionally strip with wasm-opt if available
     $wasmOpt = Get-Command wasm-opt -ErrorAction SilentlyContinue
     if ($wasmOpt) {
-        $optimizedPath = "target/wasm32-unknown-unknown/release/${underscoredName}_optimized.wasm"
+        $optimizedPath = "target/wasm32v1-none/release/${underscoredName}_optimized.wasm"
         Write-Host "==> Optimizing with wasm-opt..." -ForegroundColor Cyan
         wasm-opt -Oz -o $optimizedPath $wasmPath
         $optSize = (Get-Item $optimizedPath).Length
@@ -50,7 +50,7 @@ if (Test-Path $wasmPath) {
 
     # Copy ABI file if it exists in the crate directory
     $abiSource = "$Crate/${underscoredName}.abi"
-    $abiDest = "target/wasm32-unknown-unknown/release/${underscoredName}.abi"
+    $abiDest = "target/wasm32v1-none/release/${underscoredName}.abi"
     if (Test-Path $abiSource) {
         Copy-Item $abiSource $abiDest -Force
         Write-Host "==> ABI copied: $abiDest" -ForegroundColor Green
@@ -61,7 +61,7 @@ if (Test-Path $wasmPath) {
 
     Write-Host ""
     Write-Host "==> Deploy to WAX testnet:" -ForegroundColor Cyan
-    Write-Host "    cleos -u https://testnet.waxsweden.org set contract test.pasha ./target/wasm32-unknown-unknown/release/ ${underscoredName}.wasm ${underscoredName}.abi" -ForegroundColor White
+    Write-Host "    cleos -u https://testnet.waxsweden.org set contract test.pasha ./target/wasm32v1-none/release/ ${underscoredName}.wasm ${underscoredName}.abi" -ForegroundColor White
 } else {
     Write-Host "==> Build failed! WASM file not found at $wasmPath" -ForegroundColor Red
     exit 1

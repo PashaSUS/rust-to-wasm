@@ -22,9 +22,9 @@ rust-to-wasm/
 ## Prerequisites
 
 1. **Rust** (stable) — [Install](https://rustup.rs)
-2. **wasm32-unknown-unknown target** — installed automatically via `rust-toolchain.toml`, or manually:
+2. **wasm32v1-none target** — WebAssembly MVP with no OS, installed automatically via `rust-toolchain.toml`, or manually:
    ```
-   rustup target add wasm32-unknown-unknown
+    rustup target add wasm32v1-none
    ```
 3. **(Optional)** [binaryen](https://github.com/WebAssembly/binaryen) for `wasm-opt` / `wasm-strip` to reduce WASM size.
 
@@ -55,12 +55,12 @@ wax help
 ./build.sh example-token
 ```
 
-Output: `target/wasm32-unknown-unknown/release/example_token.wasm`
+Output: `target/wasm32v1-none/release/example_token.wasm`
 
 ### 2. Deploy to WAX / EOSIO
 
 ```bash
-cleos set contract myaccount ./target/wasm32-unknown-unknown/release/ example_token.wasm example_token.abi
+cleos set contract myaccount ./target/wasm32v1-none/release/ example_token.wasm example_token.abi
 ```
 
 ## Writing Your Own Contract

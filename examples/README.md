@@ -24,7 +24,7 @@ cargo install --path eosio-cli
 wax build example-hello
 ```
 
-This produces **both** files in `target/wasm32-unknown-unknown/release/`:
+This produces **both** files in `target/wasm32v1-none/release/`:
 - `example_hello.wasm` — the contract binary
 - `example_hello.abi` — the ABI (copied from the crate directory)
 
@@ -37,7 +37,7 @@ wax deploy example-hello --account test.pasha
 Or manually with cleos:
 ```bash
 cleos -u https://testnet.waxsweden.org set contract test.pasha \
-    ./target/wasm32-unknown-unknown/release/ \
+    ./target/wasm32v1-none/release/ \
     example_hello.wasm example_hello.abi
 ```
 
@@ -292,13 +292,13 @@ wax inspect example-token
 
 Output:
 ```
-==> WASM Inspection: target/wasm32-unknown-unknown/release/example_token.wasm
+==> WASM Inspection: target/wasm32v1-none/release/example_token.wasm
     File size: 6074 bytes (5.9 KiB)
     Magic:    valid (\0asm)
     Version:  1 (MVP)
     Sections: 11 (includes custom sections)
     MVP:      COMPLIANT (safe for EOSIO/WAX)
-    ABI:      target/wasm32-unknown-unknown/release/example_token.abi (1234 bytes)
+    ABI:      target/wasm32v1-none/release/example_token.abi (1234 bytes)
     Actions:  create, issue, transfer, retire, open, close
     Tables:   accounts, stat
 ```

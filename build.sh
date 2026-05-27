@@ -5,7 +5,7 @@
 #   ./build.sh <crate-name>
 #   ./build.sh example-token
 #
-# Output: target/wasm32-unknown-unknown/release/<crate_name>.wasm
+# Output: target/wasm32v1-none/release/<crate_name>.wasm
 
 set -e
 
@@ -17,12 +17,12 @@ if [ -z "$CRATE" ]; then
     exit 1
 fi
 
-echo "==> Building $CRATE for wasm32-unknown-unknown (release)..."
+echo "==> Building $CRATE for wasm32v1-none (release)..."
 
-cargo build --release --target wasm32-unknown-unknown -p "$CRATE"
+cargo build --release --target wasm32v1-none -p "$CRATE"
 
 UNDERSCORED_NAME=$(echo "$CRATE" | tr '-' '_')
-WASM_PATH="target/wasm32-unknown-unknown/release/${UNDERSCORED_NAME}.wasm"
+WASM_PATH="target/wasm32v1-none/release/${UNDERSCORED_NAME}.wasm"
 
 if [ -f "$WASM_PATH" ]; then
     SIZE=$(stat -f%z "$WASM_PATH" 2>/dev/null || stat --printf="%s" "$WASM_PATH" 2>/dev/null)
@@ -31,7 +31,7 @@ if [ -f "$WASM_PATH" ]; then
 
     # Optimize with wasm-opt if available
     if command -v wasm-opt &> /dev/null; then
-        OPT_PATH="target/wasm32-unknown-unknown/release/${UNDERSCORED_NAME}_optimized.wasm"
+        OPT_PATH="target/wasm32v1-none/release/${UNDERSCORED_NAME}_optimized.wasm"
         echo "==> Optimizing with wasm-opt..."
         wasm-opt -Oz -o "$OPT_PATH" "$WASM_PATH"
         OPT_SIZE=$(stat -f%z "$OPT_PATH" 2>/dev/null || stat --printf="%s" "$OPT_PATH" 2>/dev/null)
@@ -51,7 +51,7 @@ if [ -f "$WASM_PATH" ]; then
 
     # Copy ABI file if it exists in the crate directory
     ABI_SOURCE="$CRATE/${UNDERSCORED_NAME}.abi"
-    ABI_DEST="target/wasm32-unknown-unknown/release/${UNDERSCORED_NAME}.abi"
+    ABI_DEST="target/wasm32v1-none/release/${UNDERSCORED_NAME}.abi"
     if [ -f "$ABI_SOURCE" ]; then
         cp "$ABI_SOURCE" "$ABI_DEST"
         echo "==> ABI copied: $ABI_DEST"
@@ -62,7 +62,7 @@ if [ -f "$WASM_PATH" ]; then
 
     echo ""
     echo "==> Deploy to WAX testnet:"
-    echo "    cleos -u https://testnet.waxsweden.org set contract test.pasha ./target/wasm32-unknown-unknown/release/ ${UNDERSCORED_NAME}.wasm ${UNDERSCORED_NAME}.abi"
+    echo "    cleos -u https://testnet.waxsweden.org set contract test.pasha ./target/wasm32v1-none/release/ ${UNDERSCORED_NAME}.wasm ${UNDERSCORED_NAME}.abi"
 else
     echo "==> Build failed! WASM file not found at $WASM_PATH"
     exit 1

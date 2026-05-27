@@ -116,8 +116,8 @@ token = "Basic <base64 of username:password>"
 ### Build command
 
 ```sh
-cargo build --release --target wasm32-unknown-unknown -p my-contract
-# Output: target/wasm32-unknown-unknown/release/my_contract.wasm
+cargo build --release --target wasm32v1-none -p my-contract
+# Output: target/wasm32v1-none/release/my_contract.wasm
 ```
 
 ---
