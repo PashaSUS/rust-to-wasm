@@ -242,6 +242,73 @@ fn test_array_type() {
 }
 
 #[test]
+fn test_fixed_array_type_has_no_length_prefix() {
+    let abi_json = r#"{
+        "structs": [{
+            "name": "fixedrow",
+            "base": "",
+            "fields": [{"name": "values", "type": "uint16[3]"}]
+        }],
+        "actions": [{"name": "fixed", "type": "fixedrow", "ricardian_contract": ""}],
+        "tables": [], "types": [], "variants": []
+    }"#;
+    let codec = AbiCodec::from_json(abi_json).unwrap();
+    let value = json!({"values": [1, 2, 258]});
+    let encoded = codec.encode_action("fixed", &value).unwrap();
+    assert_eq!(encoded, vec![1, 0, 2, 0, 2, 1]);
+    assert_eq!(codec.decode_action("fixed", &encoded).unwrap(), value);
+
+    let wrong = json!({"values": [1, 2]});
+    assert!(codec.encode_action("fixed", &wrong).is_err());
+}
+
+#[test]
+fn test_webauthn_variants_do_not_consume_following_fields() {
+    let key_abi = r#"{
+        "structs": [{
+            "name": "keyrow", "base": "",
+            "fields": [
+                {"name": "key", "type": "public_key"},
+                {"name": "tail", "type": "uint32"}
+            ]
+        }],
+        "actions": [{"name": "keytest", "type": "keyrow", "ricardian_contract": ""}],
+        "tables": [], "types": [], "variants": []
+    }"#;
+    let codec = AbiCodec::from_json(key_abi).unwrap();
+    let mut packed_key = vec![2u8];
+    packed_key.extend_from_slice(&[0x11; 33]);
+    packed_key.push(3);
+    packed_key.push(4);
+    packed_key.extend_from_slice(b"rpid");
+    let key_value = json!({
+        "key": bytes_to_hex(&packed_key),
+        "tail": 0x44332211u32
+    });
+    let encoded = codec.encode_action("keytest", &key_value).unwrap();
+    assert_eq!(codec.decode_action("keytest", &encoded).unwrap(), key_value);
+
+    let signature_abi = r#"{
+        "structs": [{
+            "name": "sigrow", "base": "",
+            "fields": [
+                {"name": "sig", "type": "signature"},
+                {"name": "tail", "type": "uint8"}
+            ]
+        }],
+        "actions": [{"name": "sigtest", "type": "sigrow", "ricardian_contract": ""}],
+        "tables": [], "types": [], "variants": []
+    }"#;
+    let codec = AbiCodec::from_json(signature_abi).unwrap();
+    let mut packed_signature = vec![2u8];
+    packed_signature.extend_from_slice(&[0x22; 65]);
+    packed_signature.extend_from_slice(&[2, 0xaa, 0xbb, 2, b'{', b'}']);
+    let sig_value = json!({"sig": bytes_to_hex(&packed_signature), "tail": 7});
+    let encoded = codec.encode_action("sigtest", &sig_value).unwrap();
+    assert_eq!(codec.decode_action("sigtest", &encoded).unwrap(), sig_value);
+}
+
+#[test]
 fn test_optional_type() {
     let abi_json = r#"{
         "structs": [{
@@ -533,6 +600,24 @@ fn test_time_point() {
     let decoded = codec.decode_action("testtime", &encoded).unwrap();
     assert_eq!(decoded["tp"], "1609459200000000");
     assert_eq!(decoded["tps"], 1609459200);
+}
+
+#[test]
+fn test_negative_time_point_uses_signed_int64() {
+    let abi_json = r#"{
+        "structs": [{
+            "name": "test_time",
+            "base": "",
+            "fields": [{"name": "tp", "type": "time_point"}]
+        }],
+        "actions": [{"name": "testtime", "type": "test_time", "ricardian_contract": ""}],
+        "tables": [], "types": [], "variants": []
+    }"#;
+    let codec = AbiCodec::from_json(abi_json).unwrap();
+    let data = json!({"tp": "-1"});
+    let encoded = codec.encode_action("testtime", &data).unwrap();
+    assert_eq!(encoded, vec![0xff; 8]);
+    assert_eq!(codec.decode_action("testtime", &encoded).unwrap(), data);
 }
 
 #[test]

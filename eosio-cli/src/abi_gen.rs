@@ -50,6 +50,9 @@ fn rust_type_to_abi(ty: &syn::Type) -> String {
                 "ExtendedSymbol" => "extended_symbol",
                 "SymbolCode" => "symbol_code",
                 "EosioString" => "string",
+                "Bytes" => "bytes",
+                "VarUint32" => "varuint32",
+                "VarInt32" => "varint32",
                 "Checksum160" => "checksum160",
                 "Checksum256" => "checksum256",
                 "Checksum512" => "checksum512",
@@ -65,6 +68,16 @@ fn rust_type_to_abi(ty: &syn::Type) -> String {
             .to_string()
         }
         syn::Type::Reference(r) => rust_type_to_abi(&r.elem),
+        syn::Type::Array(array) => {
+            let inner = rust_type_to_abi(&array.elem);
+            match &array.len {
+                syn::Expr::Lit(syn::ExprLit {
+                    lit: syn::Lit::Int(len),
+                    ..
+                }) => format!("{}[{}]", inner, len.base10_digits()),
+                _ => "bytes".to_string(),
+            }
+        }
         _ => "bytes".to_string(),
     }
 }
@@ -101,6 +114,12 @@ struct AbiActionResult {
     result_type: String,
 }
 
+#[derive(serde::Serialize)]
+struct AbiVariant {
+    name: String,
+    types: Vec<String>,
+}
+
 /// A ricardian clause entry (top-level, separate from per-action contracts).
 #[derive(serde::Serialize)]
 struct AbiRicardianClause {
@@ -132,7 +151,7 @@ struct AbiDef {
     ricardian_clauses: Vec<AbiRicardianClause>,
     error_messages: Vec<serde_json::Value>,
     abi_extensions: Vec<serde_json::Value>,
-    variants: Vec<serde_json::Value>,
+    variants: Vec<AbiVariant>,
     action_results: Vec<AbiActionResult>,
 }
 
@@ -157,6 +176,21 @@ fn has_derive(attrs: &[syn::Attribute], name: &str) -> bool {
 /// Check if attrs contain a specific attribute by name.
 fn has_attr(attrs: &[syn::Attribute], name: &str) -> bool {
     attrs.iter().any(|a| a.path().is_ident(name))
+}
+
+fn action_name(method: &syn::ImplItemFn) -> Result<String, String> {
+    let default = method.sig.ident.to_string();
+    let Some(attr) = method.attrs.iter().find(|attr| attr.path().is_ident("eosio_action")) else {
+        return Ok(default);
+    };
+    match &attr.meta {
+        syn::Meta::Path(_) => Ok(default),
+        syn::Meta::List(_) => attr
+            .parse_args::<syn::LitStr>()
+            .map(|literal| literal.value())
+            .map_err(|_| "eosio_action alias must be a string literal".to_string()),
+        _ => Err("use #[eosio_action] or #[eosio_action(\"chain.name\")]".to_string()),
+    }
 }
 
 /// Extract `///` doc-comment lines from attributes, joined with newlines.
@@ -201,10 +235,62 @@ fn extract_struct_fields(fields: &syn::FieldsNamed) -> Vec<AbiField> {
         .named
         .iter()
         .map(|f| AbiField {
-            name: f.ident.as_ref().map(|i| i.to_string()).unwrap_or_default(),
+            name: f.ident.as_ref().map(abi_identifier).unwrap_or_default(),
             ty: rust_type_to_abi(&f.ty),
         })
         .collect()
+}
+
+fn abi_identifier(ident: &syn::Ident) -> String {
+    let value = ident.to_string();
+    value.strip_prefix("r#").unwrap_or(&value).to_string()
+}
+
+fn extract_any_struct_fields(fields: &syn::Fields) -> Vec<AbiField> {
+    match fields {
+        syn::Fields::Named(named) => extract_struct_fields(named),
+        syn::Fields::Unnamed(unnamed) => unnamed
+            .unnamed
+            .iter()
+            .enumerate()
+            .map(|(index, field)| AbiField {
+                name: if unnamed.unnamed.len() == 1 {
+                    "value".to_string()
+                } else {
+                    format!("field{}", index)
+                },
+                ty: rust_type_to_abi(&field.ty),
+            })
+            .collect(),
+        syn::Fields::Unit => Vec::new(),
+    }
+}
+
+fn abi_base_type(type_name: &str) -> String {
+    let mut current = type_name.trim();
+    loop {
+        if let Some(inner) = current.strip_suffix("[]") {
+            current = inner;
+            continue;
+        }
+        if let Some(inner) = current.strip_suffix('?') {
+            current = inner;
+            continue;
+        }
+        if let Some(inner) = current.strip_suffix('$') {
+            current = inner;
+            continue;
+        }
+        if let Some(without_close) = current.strip_suffix(']') {
+            if let Some(open) = without_close.rfind('[') {
+                if without_close[open + 1..].chars().all(|ch| ch.is_ascii_digit()) {
+                    current = &without_close[..open];
+                    continue;
+                }
+            }
+        }
+        return current.to_string();
+    }
 }
 
 /// Information about a detected table (from PrimaryTable::new calls).
@@ -383,20 +469,37 @@ pub fn generate_abi(source_path: &Path) -> Result<String, String> {
     let mut action_results: Vec<AbiActionResult> = Vec::new();
     let mut ricardian_clauses: Vec<AbiRicardianClause> = Vec::new();
     let mut table_infos: Vec<TableInfo> = Vec::new();
+    let mut variant_defs: Vec<AbiVariant> = Vec::new();
 
     // Pass 1: Scan all items
     for item in &all_items {
         match item {
             syn::Item::Struct(s) => {
-                if let syn::Fields::Named(fields) = &s.fields {
-                    let struct_name = s.ident.to_string();
-                    let abi_fields = extract_struct_fields(fields);
-                    all_structs.push((struct_name.clone(), abi_fields));
+                let struct_name = s.ident.to_string();
+                let abi_fields = extract_any_struct_fields(&s.fields);
+                all_structs.push((struct_name.clone(), abi_fields));
 
-                    if has_derive(&s.attrs, "TableRow") {
-                        table_row_names.push(struct_name);
+                if has_derive(&s.attrs, "TableRow") {
+                    table_row_names.push(struct_name);
+                }
+            }
+            syn::Item::Enum(e) if has_derive(&e.attrs, "Pack") || has_derive(&e.attrs, "Unpack") => {
+                let mut types = Vec::new();
+                for variant in &e.variants {
+                    match &variant.fields {
+                        syn::Fields::Unnamed(fields) if fields.unnamed.len() == 1 => {
+                            types.push(rust_type_to_abi(&fields.unnamed[0].ty));
+                        }
+                        _ => return Err(format!(
+                            "ABI variant {}::{} must contain exactly one unnamed field",
+                            e.ident, variant.ident
+                        )),
                     }
                 }
+                variant_defs.push(AbiVariant {
+                    name: e.ident.to_string(),
+                    types,
+                });
             }
             // Detect manual `impl TableRow for X`
             syn::Item::Impl(impl_block) => {
@@ -452,7 +555,8 @@ pub fn generate_abi(source_path: &Path) -> Result<String, String> {
 
                     // Collect eosio_action methods
                     if is_contract && has_attr(&method.attrs, "eosio_action") {
-                        let action_name = method.sig.ident.to_string();
+                        let method_type = method.sig.ident.to_string();
+                        let action_name = action_name(method)?;
                         let params: Vec<AbiField> = method
                             .sig
                             .inputs
@@ -460,7 +564,7 @@ pub fn generate_abi(source_path: &Path) -> Result<String, String> {
                             .filter_map(|arg| {
                                 if let syn::FnArg::Typed(pat_type) = arg {
                                     if let syn::Pat::Ident(pat_ident) = &*pat_type.pat {
-                                        let name = pat_ident.ident.to_string();
+                                        let name = abi_identifier(&pat_ident.ident);
                                         // Skip params starting with _ (memo conventions)
                                         if name.starts_with('_') {
                                             let clean = name.trim_start_matches('_');
@@ -483,7 +587,7 @@ pub fn generate_abi(source_path: &Path) -> Result<String, String> {
                             .collect();
 
                         action_structs.push(AbiStruct {
-                            name: action_name.clone(),
+                            name: method_type.clone(),
                             base: String::new(),
                             fields: params,
                         });
@@ -510,7 +614,7 @@ pub fn generate_abi(source_path: &Path) -> Result<String, String> {
 
                         actions.push(AbiAction {
                             name: action_name.clone(),
-                            ty: action_name,
+                            ty: method_type,
                             ricardian_contract: doc,
                         });
                     }
@@ -573,12 +677,24 @@ pub fn generate_abi(source_path: &Path) -> Result<String, String> {
     let mut resolved = true;
     while resolved {
         resolved = false;
-        let referenced: Vec<String> = structs.iter()
+        let mut referenced: Vec<String> = structs.iter()
             .flat_map(|s| s.fields.iter())
-            .map(|f| f.ty.trim_end_matches("[]").trim_end_matches('?').trim_end_matches('$').to_string())
+            .map(|f| abi_base_type(&f.ty))
             .filter(|t| !primitives.contains(&t.as_str()))
             .filter(|t| !structs.iter().any(|s| s.name == *t))
+            .filter(|t| !variant_defs.iter().any(|variant| variant.name == *t))
             .collect();
+        referenced.extend(
+            variant_defs
+                .iter()
+                .flat_map(|variant| variant.types.iter())
+                .map(|type_name| abi_base_type(type_name))
+                .filter(|type_name| !primitives.contains(&type_name.as_str()))
+                .filter(|type_name| !structs.iter().any(|s| s.name == *type_name))
+                .filter(|type_name| {
+                    !variant_defs.iter().any(|variant| variant.name == *type_name)
+                }),
+        );
         for type_name in &referenced {
             // Look up the original Rust struct (case-sensitive match on PascalCase)
             if let Some((_, fields)) = all_structs.iter().find(|(n, _)| n == type_name) {
@@ -617,10 +733,82 @@ pub fn generate_abi(source_path: &Path) -> Result<String, String> {
         ricardian_clauses,
         error_messages: vec![],
         abi_extensions: vec![],
-        variants: vec![],
+        variants: variant_defs,
         action_results,
     };
 
     serde_json::to_string_pretty(&abi)
         .map_err(|e| format!("Failed to serialize ABI: {}", e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{generate_abi, rust_type_to_abi};
+
+    fn map(source: &str) -> String {
+        let ty: syn::Type = syn::parse_str(source).unwrap();
+        rust_type_to_abi(&ty)
+    }
+
+    #[test]
+    fn maps_phase_zero_wire_types() {
+        assert_eq!(map("[u8; 33]"), "uint8[33]");
+        assert_eq!(map("Vec<Name>"), "name[]");
+        assert_eq!(map("Bytes"), "bytes");
+        assert_eq!(map("VarUint32"), "varuint32");
+        assert_eq!(map("VarInt32"), "varint32");
+    }
+
+    #[test]
+    fn emits_action_aliases_and_rust_abi_variants() {
+        let source = r#"
+            #[derive(Pack, Unpack)]
+            pub struct Counter(u64);
+
+            #[derive(Pack, Unpack)]
+            pub enum Choice {
+                Account(Name),
+                Quantity(Asset),
+                Counter(Counter),
+            }
+
+            pub struct Contract;
+
+            #[eosio_contract]
+            impl Contract {
+                #[eosio_action("do.thing")]
+                pub fn do_thing(&self, choice: Choice, r#type: Name) {}
+            }
+        "#;
+        let path = std::env::temp_dir().join(format!(
+            "wax-phase1-abi-{}.rs",
+            std::process::id()
+        ));
+        std::fs::write(&path, source).unwrap();
+        let generated = generate_abi(&path).unwrap();
+        let _ = std::fs::remove_file(path);
+        let abi: serde_json::Value = serde_json::from_str(&generated).unwrap();
+
+        assert_eq!(abi["actions"][0]["name"], "do.thing");
+        assert_eq!(abi["actions"][0]["type"], "do_thing");
+        let action_struct = abi["structs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|value| value["name"] == "do_thing")
+            .unwrap();
+        assert_eq!(action_struct["fields"][1]["name"], "type");
+        assert_eq!(abi["variants"][0]["name"], "Choice");
+        assert_eq!(
+            abi["variants"][0]["types"],
+            serde_json::json!(["name", "asset", "Counter"])
+        );
+        let counter = abi["structs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|value| value["name"] == "Counter")
+            .unwrap();
+        assert_eq!(counter["fields"][0], serde_json::json!({"name": "value", "type": "uint64"}));
+    }
 }

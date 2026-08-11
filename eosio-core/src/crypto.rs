@@ -7,27 +7,30 @@
 //! |------|--------------|-------------|
 //! | `K1` (secp256k1) | `0` | 33 bytes (compressed pub) / 65 bytes (sig: recid + r + s) |
 //! | `R1` (secp256r1) | `1` | 33 bytes / 65 bytes |
-//! | `WA` (WebAuthn)  | `2` | variable (rest of buffer) |
+//! | `WA` (WebAuthn) public key | `2` | 33-byte key + presence byte + `string` RP ID |
+//! | `WA` (WebAuthn) signature | `2` | 65-byte signature + `bytes` auth data + `string` client JSON |
 
 use crate::checksum::{Checksum160, Checksum256, Checksum512};
-use crate::serialize::{
-    try_pack_varuint32, try_unpack_varuint32, DataStream, Error, Pack, Result, Unpack,
-};
+use crate::serialize::{Bytes, DataStream, Error, Pack, Result, Unpack};
+use crate::EosioString;
 
-/// Maximum encoded length for a `public_key` on the wire (variant tag + body).
-pub const MAX_PUBKEY_BYTES: usize = 128;
-/// Maximum encoded length for a `signature` on the wire (variant tag + body).
-pub const MAX_SIGNATURE_BYTES: usize = 256;
-
+/// Output capacity used for the key returned by the host `recover_key` intrinsic.
+/// Recovered keys are currently the fixed-size K1/R1 variants; WebAuthn values
+/// elsewhere in an ABI remain dynamically sized.
+const RECOVERED_PUBKEY_BUFFER_CAPACITY: usize = 128;
 /// EOSIO public key — variant of `K1`, `R1`, or `WebAuthn` keys.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum PublicKey {
     /// secp256k1 compressed public key (33 bytes).
     K1([u8; 33]),
     /// secp256r1 compressed public key (33 bytes).
     R1([u8; 33]),
-    /// WebAuthn public key — opaque byte blob.
-    WebAuthn { len: u8, body: [u8; 96] },
+    /// WebAuthn public key in CDT field order.
+    WebAuthn {
+        key: [u8; 33],
+        user_presence: u8,
+        rpid: EosioString,
+    },
 }
 
 impl Default for PublicKey {
@@ -53,24 +56,26 @@ impl PublicKey {
             Self::WebAuthn { .. } => 2,
         }
     }
-
-    /// Raw on-chain serialized form (without the discriminant byte).
-    pub fn body(&self) -> &[u8] {
-        match self {
-            Self::K1(b) | Self::R1(b) => b,
-            Self::WebAuthn { len, body } => &body[..*len as usize],
-        }
-    }
 }
 
 impl Pack for PublicKey {
     fn pack_size(&self) -> usize {
-        1 + self.body().len()
+        match self {
+            Self::K1(_) | Self::R1(_) => 34,
+            Self::WebAuthn { rpid, .. } => 35 + rpid.pack_size(),
+        }
     }
 
     fn try_pack(&self, ds: &mut DataStream) -> Result<()> {
         ds.try_write_byte(self.kind())?;
-        ds.try_write_bytes(self.body())
+        match self {
+            Self::K1(bytes) | Self::R1(bytes) => ds.try_write_bytes(bytes),
+            Self::WebAuthn { key, user_presence, rpid } => {
+                ds.try_write_bytes(key)?;
+                user_presence.try_pack(ds)?;
+                rpid.try_pack(ds)
+            }
+        }
     }
 }
 
@@ -80,52 +85,27 @@ impl Unpack for PublicKey {
         match tag {
             0 => Ok(Self::K1(ds.try_read_array::<33>()?)),
             1 => Ok(Self::R1(ds.try_read_array::<33>()?)),
-            2 => {
-                // WebAuthn: opaque payload — for safety we bound it to 96 bytes.
-                // The remainder of the action data buffer is treated as the body.
-                let remaining = ds.remaining();
-                if remaining > 96 {
-                    return Err(Error::BufferTooSmall {
-                        requested: 96,
-                        remaining,
-                    });
-                }
-                let bytes = ds.try_read_bytes(remaining)?;
-                let mut body = [0u8; 96];
-                body[..remaining].copy_from_slice(bytes);
-                Ok(Self::WebAuthn {
-                    len: remaining as u8,
-                    body,
-                })
-            }
-            _ => Err(Error::InvalidBool(tag)),
+            2 => Ok(Self::WebAuthn {
+                key: ds.try_read_array::<33>()?,
+                user_presence: u8::try_unpack(ds)?,
+                rpid: EosioString::try_unpack(ds)?,
+            }),
+            _ => Err(Error::InvalidVariant(tag)),
         }
     }
 }
 
 /// EOSIO signature — variant of `K1`, `R1`, or `WebAuthn` signatures.
-#[derive(Clone, Copy)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Signature {
     K1([u8; 65]),
     R1([u8; 65]),
-    WebAuthn { len: u16, body: [u8; 256] },
+    WebAuthn {
+        compact_signature: [u8; 65],
+        auth_data: Bytes,
+        client_json: EosioString,
+    },
 }
-
-impl PartialEq for Signature {
-    fn eq(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::K1(a), Self::K1(b)) => a == b,
-            (Self::R1(a), Self::R1(b)) => a == b,
-            (
-                Self::WebAuthn { len: la, body: ba },
-                Self::WebAuthn { len: lb, body: bb },
-            ) => la == lb && ba[..*la as usize] == bb[..*lb as usize],
-            _ => false,
-        }
-    }
-}
-
-impl Eq for Signature {}
 
 impl Default for Signature {
     fn default() -> Self {
@@ -149,23 +129,28 @@ impl Signature {
             Self::WebAuthn { .. } => 2,
         }
     }
-
-    pub fn body(&self) -> &[u8] {
-        match self {
-            Self::K1(b) | Self::R1(b) => b,
-            Self::WebAuthn { len, body } => &body[..*len as usize],
-        }
-    }
 }
 
 impl Pack for Signature {
     fn pack_size(&self) -> usize {
-        1 + self.body().len()
+        match self {
+            Self::K1(_) | Self::R1(_) => 66,
+            Self::WebAuthn { auth_data, client_json, .. } => {
+                66 + auth_data.pack_size() + client_json.pack_size()
+            }
+        }
     }
 
     fn try_pack(&self, ds: &mut DataStream) -> Result<()> {
         ds.try_write_byte(self.kind())?;
-        ds.try_write_bytes(self.body())
+        match self {
+            Self::K1(bytes) | Self::R1(bytes) => ds.try_write_bytes(bytes),
+            Self::WebAuthn { compact_signature, auth_data, client_json } => {
+                ds.try_write_bytes(compact_signature)?;
+                auth_data.try_pack(ds)?;
+                client_json.try_pack(ds)
+            }
+        }
     }
 }
 
@@ -175,23 +160,12 @@ impl Unpack for Signature {
         match tag {
             0 => Ok(Self::K1(ds.try_read_array::<65>()?)),
             1 => Ok(Self::R1(ds.try_read_array::<65>()?)),
-            2 => {
-                let remaining = ds.remaining();
-                if remaining > 256 {
-                    return Err(Error::BufferTooSmall {
-                        requested: 256,
-                        remaining,
-                    });
-                }
-                let bytes = ds.try_read_bytes(remaining)?;
-                let mut body = [0u8; 256];
-                body[..remaining].copy_from_slice(bytes);
-                Ok(Self::WebAuthn {
-                    len: remaining as u16,
-                    body,
-                })
-            }
-            _ => Err(Error::InvalidBool(tag)),
+            2 => Ok(Self::WebAuthn {
+                compact_signature: ds.try_read_array::<65>()?,
+                auth_data: Bytes::try_unpack(ds)?,
+                client_json: EosioString::try_unpack(ds)?,
+            }),
+            _ => Err(Error::InvalidVariant(tag)),
         }
     }
 }
@@ -199,13 +173,6 @@ impl Unpack for Signature {
 // Suppress an unused-import warning for `try_pack_varuint32`/`try_unpack_varuint32`
 // that may appear if the file is built without consumers using them — the symbols
 // are kept here so future `bytes` (Vec<u8>) impls can call them without a re-import.
-#[allow(dead_code)]
-fn _keep_varuint(ds: &mut DataStream) -> Result<u32> {
-    let v = try_unpack_varuint32(ds)?;
-    try_pack_varuint32(ds, v)?;
-    Ok(v)
-}
-
 // ————————————————————————————————————————————————————————
 // High-level wrappers around the EOSIO crypto host functions.
 // ————————————————————————————————————————————————————————
@@ -277,24 +244,19 @@ pub fn assert_ripemd160(data: &[u8], expected: &Checksum160) {
 
 /// Recover the public key that signed `digest` with `sig`. Aborts on failure.
 pub fn recover_key(digest: &Checksum256, sig: &Signature) -> PublicKey {
-    let mut sig_buf = [0u8; MAX_SIGNATURE_BYTES];
-    let sig_len = {
-        let mut ds = DataStream::new(MAX_SIGNATURE_BYTES);
-        sig.pack(&mut ds);
-        let bytes = ds.as_slice();
-        sig_buf[..bytes.len()].copy_from_slice(bytes);
-        bytes.len()
-    };
-    let mut pub_buf = [0u8; MAX_PUBKEY_BYTES];
+    let mut sig_ds = DataStream::new(sig.pack_size());
+    sig.pack(&mut sig_ds);
+    let sig_buf = sig_ds.as_slice();
+    let mut pub_buf = [0u8; RECOVERED_PUBKEY_BUFFER_CAPACITY];
     // SAFETY: pointers are valid for the declared lengths; host function writes the
     // recovered key into `pub_buf` and returns the number of bytes written.
     let written = unsafe {
         crate::intrinsics::recover_key(
             digest.0.as_ptr(),
             sig_buf.as_ptr(),
-            sig_len as u32,
+            sig_buf.len() as u32,
             pub_buf.as_mut_ptr(),
-            MAX_PUBKEY_BYTES as u32,
+            RECOVERED_PUBKEY_BUFFER_CAPACITY as u32,
         )
     };
     crate::check(written > 0, "recover_key failed");
@@ -304,30 +266,65 @@ pub fn recover_key(digest: &Checksum256, sig: &Signature) -> PublicKey {
 
 /// Abort the transaction if `recover_key(digest, sig) != expected`.
 pub fn assert_recover_key(digest: &Checksum256, sig: &Signature, expected: &PublicKey) {
-    let mut sig_buf = [0u8; MAX_SIGNATURE_BYTES];
-    let sig_len = {
-        let mut ds = DataStream::new(MAX_SIGNATURE_BYTES);
-        sig.pack(&mut ds);
-        let bytes = ds.as_slice();
-        sig_buf[..bytes.len()].copy_from_slice(bytes);
-        bytes.len()
-    };
-    let mut pub_buf = [0u8; MAX_PUBKEY_BYTES];
-    let pub_len = {
-        let mut ds = DataStream::new(MAX_PUBKEY_BYTES);
-        expected.pack(&mut ds);
-        let bytes = ds.as_slice();
-        pub_buf[..bytes.len()].copy_from_slice(bytes);
-        bytes.len()
-    };
+    let mut sig_ds = DataStream::new(sig.pack_size());
+    sig.pack(&mut sig_ds);
+    let sig_buf = sig_ds.as_slice();
+    let mut pub_ds = DataStream::new(expected.pack_size());
+    expected.pack(&mut pub_ds);
+    let pub_buf = pub_ds.as_slice();
     // SAFETY: pointers and lengths are valid for the duration of the call.
     unsafe {
         crate::intrinsics::assert_recover_key(
             digest.0.as_ptr(),
             sig_buf.as_ptr(),
-            sig_len as u32,
+            sig_buf.len() as u32,
             pub_buf.as_ptr(),
-            pub_len as u32,
+            pub_buf.len() as u32,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn webauthn_public_key_is_structured_and_does_not_consume_following_fields() {
+        let key = PublicKey::WebAuthn {
+            key: [0x11; 33],
+            user_presence: 3,
+            rpid: EosioString::from_str("example.com"),
+        };
+        let trailing = 0x4433_2211u32;
+        let mut ds = DataStream::new(key.pack_size() + 4);
+        key.try_pack(&mut ds).unwrap();
+        trailing.try_pack(&mut ds).unwrap();
+
+        assert_eq!(ds.as_slice()[0], 2);
+        assert_eq!(&ds.as_slice()[1..34], &[0x11; 33]);
+        assert_eq!(ds.as_slice()[34], 3);
+        assert_eq!(ds.as_slice()[35], 11);
+
+        ds.reset();
+        let decoded = PublicKey::try_unpack(&mut ds).unwrap();
+        assert!(decoded == key);
+        assert_eq!(u32::try_unpack(&mut ds).unwrap(), trailing);
+    }
+
+    #[test]
+    fn webauthn_signature_uses_bytes_and_string_prefixes() {
+        let signature = Signature::WebAuthn {
+            compact_signature: [0x22; 65],
+            auth_data: Bytes(alloc::vec![0x33; 130]),
+            client_json: EosioString::from_str("{}"),
+        };
+        let mut ds = DataStream::new(signature.pack_size());
+        signature.try_pack(&mut ds).unwrap();
+
+        assert_eq!(ds.as_slice()[0], 2);
+        assert_eq!(&ds.as_slice()[66..68], &[0x82, 0x01]);
+        ds.reset();
+        assert!(Signature::try_unpack(&mut ds).unwrap() == signature);
+        ds.ensure_finished().unwrap();
     }
 }

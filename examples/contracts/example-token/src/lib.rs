@@ -71,8 +71,8 @@ impl Token {
 
     // ——— Table helpers ———
 
-    fn stat_table(&self) -> PrimaryTable<CurrencyStat> {
-        PrimaryTable::new(self.get_self(), self.get_self(), n!("stat"))
+    fn stat_table(&self, symbol_code: u64) -> PrimaryTable<CurrencyStat> {
+        PrimaryTable::new(self.get_self(), Name(symbol_code), n!("stat"))
     }
 
     fn accounts_table(&self, owner: Name) -> PrimaryTable<Account> {
@@ -96,7 +96,7 @@ impl Token {
         check(maximum_supply.is_valid(), "invalid supply");
         check(maximum_supply.amount > 0, "max-supply must be positive");
 
-        let stat = self.stat_table();
+        let stat = self.stat_table(sym.code_raw());
         check(
             !stat.exists(sym.code_raw()),
             "token with symbol already exists",
@@ -117,14 +117,15 @@ impl Token {
 
     /// Issue `quantity` tokens to `to`. Must be authorized by the token issuer.
     #[eosio_action]
-    pub fn issue(&self, to: Name, quantity: Asset, _memo: EosioString) {
+    pub fn issue(&self, to: Name, quantity: Asset, memo: EosioString) {
         check(is_account_name(to), "to account does not exist");
+        check(memo.len() <= 256, "memo has more than 256 bytes");
 
         let sym = quantity.symbol;
         check(quantity.is_valid(), "invalid quantity");
         check(quantity.amount > 0, "must issue positive quantity");
 
-        let stat = self.stat_table();
+        let stat = self.stat_table(sym.code_raw());
         let existing = stat.find(sym.code_raw());
         check(
             existing.is_some(),
@@ -133,6 +134,7 @@ impl Token {
 
         let mut st = existing.unwrap();
         require_auth_name(st.issuer);
+        check(quantity.symbol == st.supply.symbol, "symbol precision mismatch");
 
         check(
             quantity.amount <= st.max_supply.amount - st.supply.amount,
@@ -140,14 +142,15 @@ impl Token {
         );
 
         st.supply.amount += quantity.amount;
-        stat.modify(self.get_self(), &st);
+        stat.modify(SAME_PAYER, &st);
 
         self.add_balance(st.issuer, quantity, st.issuer);
 
         if to != st.issuer {
-            // Inline transfer from issuer to `to`
-            self.sub_balance(st.issuer, quantity);
-            self.add_balance(to, quantity, st.issuer);
+            let args = (st.issuer, to, quantity, memo);
+            ActionWrapper::new(self.get_self(), n!("transfer"))
+                .with_auth(PermissionLevel::active(st.issuer))
+                .send(&args);
         }
 
         print("Issued ");
@@ -157,19 +160,22 @@ impl Token {
 
     /// Transfer tokens between accounts.
     #[eosio_action]
-    pub fn transfer(&self, from: Name, to: Name, quantity: Asset, _memo: EosioString) {
+    pub fn transfer(&self, from: Name, to: Name, quantity: Asset, memo: EosioString) {
         check(from != to, "cannot transfer to self");
         require_auth_name(from);
         check(is_account_name(to), "to account does not exist");
 
         check(quantity.is_valid(), "invalid quantity");
         check(quantity.amount > 0, "must transfer positive quantity");
+        check(memo.len() <= 256, "memo has more than 256 bytes");
 
         let sym = quantity.symbol;
-        let stat = self.stat_table();
+        let stat = self.stat_table(sym.code_raw());
+        let existing = stat.find(sym.code_raw());
+        check(existing.is_some(), "token with symbol does not exist");
         check(
-            stat.exists(sym.code_raw()),
-            "token with symbol does not exist",
+            existing.unwrap().supply.symbol == quantity.symbol,
+            "symbol precision mismatch",
         );
 
         // Notify both parties
@@ -179,25 +185,29 @@ impl Token {
         }
 
         self.sub_balance(from, quantity);
-        self.add_balance(to, quantity, from);
+        let payer = if has_auth_name(to) { to } else { from };
+        self.add_balance(to, quantity, payer);
     }
 
     /// Retire (burn) tokens — reduces supply.
     #[eosio_action]
-    pub fn retire(&self, quantity: Asset, _memo: EosioString) {
+    pub fn retire(&self, quantity: Asset, memo: EosioString) {
         let sym = quantity.symbol;
         check(quantity.is_valid(), "invalid quantity");
         check(quantity.amount > 0, "must retire positive quantity");
+        check(memo.len() <= 256, "memo has more than 256 bytes");
 
-        let stat = self.stat_table();
+        let stat = self.stat_table(sym.code_raw());
         let existing = stat.find(sym.code_raw());
         check(existing.is_some(), "token with symbol does not exist");
 
         let mut st = existing.unwrap();
         require_auth_name(st.issuer);
+        check(quantity.symbol == st.supply.symbol, "symbol precision mismatch");
+        check(st.supply.amount >= quantity.amount, "quantity exceeds supply");
 
         st.supply.amount -= quantity.amount;
-        stat.modify(self.get_self(), &st);
+        stat.modify(SAME_PAYER, &st);
 
         self.sub_balance(st.issuer, quantity);
     }
@@ -208,8 +218,10 @@ impl Token {
         require_auth_name(ram_payer);
         check(is_account_name(owner), "owner account does not exist");
 
-        let stat = self.stat_table();
-        check(stat.exists(symbol.code_raw()), "symbol does not exist");
+        let stat = self.stat_table(symbol.code_raw());
+        let existing = stat.find(symbol.code_raw());
+        check(existing.is_some(), "symbol does not exist");
+        check(existing.unwrap().supply.symbol == symbol, "symbol precision mismatch");
 
         let accounts = self.accounts_table(owner);
         if !accounts.exists(symbol.code_raw()) {
@@ -235,18 +247,6 @@ impl Token {
         accounts.erase(symbol.code_raw());
     }
 
-    #[eosio_action]
-    pub fn cls(&self) {
-        require_auth_name(self.get_self());
-        raw_clear_table(self.get_self(), self.get_self(), n!("stat"));
-        raw_clear_table(self.get_self(), self.get_self(), n!("accounts"));
-    }
-
-    #[eosio_action]
-    pub fn clst(&self, table: Name, scope: Name) {
-        require_auth_name(self.get_self());
-        raw_clear_table(self.get_self(), scope, table);
-    }
 }
 
 // ————————————————————————————————————————————————————————
@@ -261,7 +261,7 @@ impl Token {
         let mut acct = existing.unwrap();
         check(acct.balance.amount >= value.amount, "overdrawn balance");
         acct.balance.amount -= value.amount;
-        accounts.modify(owner, &acct);
+        accounts.modify(SAME_PAYER, &acct);
     }
 
     fn add_balance(&self, owner: Name, value: Asset, ram_payer: Name) {
@@ -270,7 +270,7 @@ impl Token {
         match existing {
             Some(mut acct) => {
                 acct.balance.amount += value.amount;
-                accounts.modify(ram_payer, &acct);
+                accounts.modify(SAME_PAYER, &acct);
             }
             None => {
                 let row = Account { balance: value };

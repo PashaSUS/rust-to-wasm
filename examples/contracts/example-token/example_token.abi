@@ -104,25 +104,6 @@
       ]
     },
     {
-      "name": "cls",
-      "base": "",
-      "fields": []
-    },
-    {
-      "name": "clst",
-      "base": "",
-      "fields": [
-        {
-          "name": "table",
-          "type": "name"
-        },
-        {
-          "name": "scope",
-          "type": "name"
-        }
-      ]
-    },
-    {
       "name": "account",
       "base": "",
       "fields": [
@@ -181,16 +162,6 @@
       "name": "close",
       "type": "close",
       "ricardian_contract": "Close a zero-balance entry for the caller."
-    },
-    {
-      "name": "cls",
-      "type": "cls",
-      "ricardian_contract": ""
-    },
-    {
-      "name": "clst",
-      "type": "clst",
-      "ricardian_contract": ""
     }
   ],
   "tables": [

@@ -1,6 +1,18 @@
 use crate::name::Name;
 use crate::serialize::{DataStream, Pack, Unpack};
 
+/// Preserve the current RAM payer when modifying an existing row, as in CDT's
+/// `eosio::same_payer`.
+pub const SAME_PAYER: Name = Name(0);
+
+/// Calculate the physical secondary-table name used by WAX-CDT `multi_index`.
+///
+/// A CDT-compatible primary table name must use at most 12 characters, leaving
+/// its low nibble free for one of up to 16 secondary indexes.
+pub const fn secondary_table_name(primary_table: Name, index_num: usize) -> u64 {
+    (primary_table.0 & 0xffff_ffff_ffff_fff0) | ((index_num as u64) & 0x0f)
+}
+
 /// Trait that table row types must implement.
 pub trait TableRow: Pack + Unpack {
     /// Return the primary key for this row.
@@ -53,12 +65,11 @@ impl SecondaryValue {
 
 /// A secondary index handle for querying rows by a non-primary key.
 ///
-/// The `index_num` is 0-based and maps to the EOSIO table name offset
-/// (`table_name + index_num + 1` encoded as the secondary table name).
+/// The `index_num` is 0-based and maps to the low nibble reserved by CDT.
 pub struct SecondaryIndex {
     code: Name,
     scope: Name,
-    /// The secondary table name (primary_table_name.raw() + index_num + 1).
+    /// The physical CDT secondary table name.
     table: u64,
     /// Which kind of secondary key this index uses.
     kind: SecondaryKind,
@@ -85,15 +96,43 @@ pub struct SecondaryResult {
 impl SecondaryIndex {
     /// Create a new secondary index handle.
     ///
-    /// `index_num` is 0-based. The EOSIO convention for the secondary table name
-    /// is to add (index_num + 1) to the primary table name's u64 value.
+    /// `index_num` is 0-based and must be smaller than 16. CDT requires the
+    /// primary table name to fit in 12 characters so its low nibble is unused.
     pub fn new(code: Name, scope: Name, primary_table: Name, index_num: usize, kind: SecondaryKind) -> Self {
+        crate::check(index_num < 16, "multi_index supports at most 16 secondary indexes");
+        crate::check(
+            primary_table.0 & 0x0f == 0,
+            "multi_index table name must be at most 12 characters",
+        );
+        Self {
+            code,
+            scope,
+            table: secondary_table_name(primary_table, index_num),
+            kind,
+        }
+    }
+
+    /// Access the pre-2.0 Rust framework layout (`primary + index + 1`).
+    ///
+    /// Use only while migrating rows written by old releases. New contracts
+    /// should always use [`SecondaryIndex::new`].
+    pub fn new_legacy(
+        code: Name,
+        scope: Name,
+        primary_table: Name,
+        index_num: usize,
+        kind: SecondaryKind,
+    ) -> Self {
         Self {
             code,
             scope,
             table: primary_table.0.wrapping_add((index_num as u64) + 1),
             kind,
         }
+    }
+
+    pub const fn table_name_raw(&self) -> u64 {
+        self.table
     }
 
     /// Store a secondary index entry for a row with `primary_key`.
@@ -537,9 +576,15 @@ impl<T: TableRow> PrimaryTable<T> {
         SecondaryIndex::new(self.code, self.scope, self.table, index_num, kind)
     }
 
+    /// Open a secondary index written by framework versions before the CDT
+    /// layout fix. This is a migration-only escape hatch.
+    pub fn legacy_secondary_index(&self, index_num: usize, kind: SecondaryKind) -> SecondaryIndex {
+        SecondaryIndex::new_legacy(self.code, self.scope, self.table, index_num, kind)
+    }
+
     /// Store a new row and all its secondary indexes. `payer` pays for the RAM.
     pub fn emplace(&self, payer: Name, row: &T) {
-        let mut ds = DataStream::new(512);
+        let mut ds = DataStream::new(row.pack_size());
         row.pack(&mut ds);
         let data = ds.as_slice();
         unsafe {
@@ -600,9 +645,10 @@ impl<T: TableRow> PrimaryTable<T> {
             )
         };
         if itr < 0 {
+            crate::check(false, "cannot modify missing multi_index row");
             return;
         }
-        let mut ds = DataStream::new(512);
+        let mut ds = DataStream::new(row.pack_size());
         row.pack(&mut ds);
         let data = ds.as_slice();
         unsafe {
@@ -735,6 +781,7 @@ impl<T: TableRow> PrimaryTable<T> {
         if prev_itr < 0 {
             return 0;
         }
+        crate::check(primary < u64::MAX - 1, "next primary key in table is at autoincrement limit");
         primary + 1
     }
 
@@ -784,23 +831,113 @@ impl<T: TableRow> PrimaryTable<T> {
         if size <= 0 {
             return None;
         }
-        crate::check(size <= 1024, "table row too large");
-        let mut buf = [0u8; 1024];
+        let mut buf = alloc::vec![0u8; size as usize];
         // SAFETY: buf is valid for `size` bytes (checked above), itr is a valid iterator.
         unsafe {
             crate::intrinsics::db_get_i64(itr, buf.as_mut_ptr(), size as u32);
         }
-        let mut ds = DataStream::from_bytes(&buf[..size as usize]);
+        let mut ds = DataStream::from_bytes(buf.as_slice());
         let row = T::try_unpack(&mut ds).unwrap_or_else(|err| err.abort());
         ds.ensure_finished().unwrap_or_else(|err| err.abort());
         Some(row)
     }
 
+    /// Rebuild all secondary entries from the pre-2.0 layout into CDT layout.
+    ///
+    /// Call this once, in an authorized migration action, before any writes are
+    /// made with the new layout. Primary rows are not changed. For each row,
+    /// all legacy entries are removed before any CDT entries are created so
+    /// overlapping physical table numbers are migrated safely. Large tables
+    /// should use [`Self::migrate_legacy_secondary_indexes_batch`].
+    pub fn migrate_legacy_secondary_indexes(&self, payer: Name) {
+        let _ = self.migrate_legacy_secondary_indexes_batch(payer, 0, usize::MAX);
+    }
+
+    /// Migrate at most `max_rows` legacy secondary-index entries, starting at
+    /// the first primary key `>= start_primary`. Returns the next primary key
+    /// to pass on a subsequent action, or `None` when migration is complete.
+    pub fn migrate_legacy_secondary_indexes_batch(
+        &self,
+        payer: Name,
+        start_primary: u64,
+        max_rows: usize,
+    ) -> Option<u64> {
+        let count = T::num_secondary_indexes();
+        crate::check(count <= 16, "multi_index supports at most 16 secondary indexes");
+        crate::check(max_rows > 0, "secondary index migration batch must not be empty");
+        if count == 0 {
+            return None;
+        }
+
+        let mut iterator = unsafe {
+            crate::intrinsics::db_lowerbound_i64(
+                self.code.0,
+                self.scope.0,
+                self.table.0,
+                start_primary,
+            )
+        };
+        if iterator < 0 {
+            return None;
+        }
+        let end = unsafe {
+            crate::intrinsics::db_end_i64(self.code.0, self.scope.0, self.table.0)
+        };
+        let mut processed = 0usize;
+
+        while iterator >= 0 && iterator != end && processed < max_rows {
+            let row = match self.read_row(iterator) {
+                Some(row) => row,
+                None => {
+                    crate::check(false, "failed to read row during index migration");
+                    return None;
+                }
+            };
+            let primary = row.primary_key();
+            let mut keys = alloc::vec::Vec::with_capacity(count);
+            for index_num in 0..count {
+                keys.push(row.secondary_key(index_num));
+            }
+
+            for (index_num, key) in keys.iter().enumerate() {
+                SecondaryIndex::new_legacy(
+                    self.code,
+                    self.scope,
+                    self.table,
+                    index_num,
+                    key.kind(),
+                )
+                .remove(primary);
+            }
+            for (index_num, key) in keys.iter().enumerate() {
+                SecondaryIndex::new(
+                    self.code,
+                    self.scope,
+                    self.table,
+                    index_num,
+                    key.kind(),
+                )
+                .store(self.scope.0, payer, primary, key);
+            }
+
+            processed += 1;
+            let mut next_primary = 0u64;
+            iterator = unsafe { crate::intrinsics::db_next_i64(iterator, &mut next_primary) };
+            if iterator < 0 || iterator == end {
+                return None;
+            }
+            if processed == max_rows {
+                return Some(next_primary);
+            }
+        }
+        None
+    }
+
     /// Erase **all** rows in this table without deserializing any row data.
     ///
     /// This uses raw DB intrinsics to iterate backwards from the end sentinel
-    /// and remove each row by iterator. Secondary indexes (both idx64 and idx128)
-    /// are cleaned up by primary key for each configured index slot.
+    /// and remove each row by iterator. All supported secondary-index kinds are
+    /// cleaned up by primary key for each configured index slot.
     ///
     /// Safe to call even when the on-chain row binary layout has changed —
     /// no `Unpack` is ever invoked.
@@ -865,5 +1002,19 @@ pub fn raw_clear_table(code: Name, scope: Name, table: Name) {
         unsafe {
             crate::intrinsics::db_remove_i64(itr);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn secondary_table_names_match_cdt_low_nibble_layout() {
+        let primary = Name::from_str("accounts");
+        assert_eq!(primary.raw() & 0x0f, 0);
+        assert_eq!(secondary_table_name(primary, 0), primary.raw());
+        assert_eq!(secondary_table_name(primary, 1), primary.raw() | 1);
+        assert_eq!(secondary_table_name(primary, 15), primary.raw() | 15);
     }
 }

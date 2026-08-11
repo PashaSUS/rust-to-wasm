@@ -1,7 +1,7 @@
 use crate::action::InlineAction;
 use crate::intrinsics::current_receiver;
 use crate::name::Name;
-use crate::serialize::{DataStream, Pack};
+use crate::serialize::{try_pack_varuint32, DataStream, Pack};
 
 /// Trait for types that can be emitted as on-chain events.
 ///
@@ -72,13 +72,14 @@ fn emit_event_raw<F: FnOnce(&mut DataStream)>(event_name: Name, pack_fn: F) {
     event_name.pack(&mut ds);
 
     // Authorization: [self@active]
-    1u32.pack(&mut ds);
+    try_pack_varuint32(&mut ds, 1).unwrap_or_else(|err| err.abort());
     self_account.pack(&mut ds);
     Name::from_str("active").pack(&mut ds);
 
     // Data
     let data_bytes = data_ds.as_slice();
-    (data_bytes.len() as u32).pack(&mut ds);
+    try_pack_varuint32(&mut ds, data_bytes.len() as u32)
+        .unwrap_or_else(|err| err.abort());
     ds.write_bytes(data_bytes);
 
     let buf = ds.as_slice();

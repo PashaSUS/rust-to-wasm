@@ -237,7 +237,7 @@ pub fn decode(
         }
 
         ResolvedType::TimePoint => {
-            let v = reader.read_u64()?;
+            let v = reader.read_i64()?;
             Ok(Value::String(v.to_string()))
         }
         ResolvedType::TimePointSec => {
@@ -282,15 +282,52 @@ pub fn decode(
         }
 
         ResolvedType::PublicKey => {
-            // Type byte + 33-byte key = 34 bytes
-            let bytes = reader.read_bytes(34)?;
-            Ok(Value::String(crate::bytes_to_hex(bytes)))
+            let start = reader.position();
+            match reader.read_u8()? {
+                0 | 1 => {
+                    reader.read_bytes(33)?;
+                }
+                2 => {
+                    reader.read_bytes(33)?;
+                    reader.read_u8()?;
+                    let rpid_len = reader.read_varuint32()? as usize;
+                    reader.read_bytes(rpid_len)?;
+                }
+                tag => {
+                    return Err(AbiError::InvalidData(format!(
+                        "invalid public_key variant tag {}",
+                        tag
+                    )))
+                }
+            }
+            Ok(Value::String(crate::bytes_to_hex(
+                &reader.data[start..reader.position()],
+            )))
         }
 
         ResolvedType::Signature => {
-            // Type byte + 65-byte sig = 66 bytes
-            let bytes = reader.read_bytes(66)?;
-            Ok(Value::String(crate::bytes_to_hex(bytes)))
+            let start = reader.position();
+            match reader.read_u8()? {
+                0 | 1 => {
+                    reader.read_bytes(65)?;
+                }
+                2 => {
+                    reader.read_bytes(65)?;
+                    let auth_data_len = reader.read_varuint32()? as usize;
+                    reader.read_bytes(auth_data_len)?;
+                    let client_json_len = reader.read_varuint32()? as usize;
+                    reader.read_bytes(client_json_len)?;
+                }
+                tag => {
+                    return Err(AbiError::InvalidData(format!(
+                        "invalid signature variant tag {}",
+                        tag
+                    )))
+                }
+            }
+            Ok(Value::String(crate::bytes_to_hex(
+                &reader.data[start..reader.position()],
+            )))
         }
 
         ResolvedType::Struct(name) => decode_struct(abi, name, reader),
@@ -299,6 +336,14 @@ pub fn decode(
             let len = reader.read_varuint32()? as usize;
             let mut arr = Vec::with_capacity(len.min(1024));
             for _ in 0..len {
+                arr.push(decode(abi, inner, reader)?);
+            }
+            Ok(Value::Array(arr))
+        }
+
+        ResolvedType::FixedArray(inner, len) => {
+            let mut arr = Vec::with_capacity(*len);
+            for _ in 0..*len {
                 arr.push(decode(abi, inner, reader)?);
             }
             Ok(Value::Array(arr))

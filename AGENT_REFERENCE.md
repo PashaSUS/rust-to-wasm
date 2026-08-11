@@ -13,11 +13,21 @@ A Rust-based framework for writing EOSIO/WAX smart contracts that compile to WAS
 | `eosio-core` | Core types (`Name`, `Asset`, `Symbol`, etc.), serialization (`Pack`/`Unpack`), intrinsics (FFI to blockchain), tables, events |
 | `eosio-macros` | Proc macros: `#[derive(Pack, Unpack, TableRow, Event)]`, `#[eosio_contract]`, `#[eosio_action]`, `#[eosio_notify]` |
 | `eosio-contract` | Glue crate — re-exports `eosio_core::*` + `eosio_macros::*`, provides panic handler and WASM allocator |
-| `eosio-abi` | ABI JSON generation (off-chain tooling) |
+| `eosio-abi` | Dynamic ABI JSON/binary codec (off-chain tooling) |
 | `eosio-signer` | Transaction signing (off-chain tooling) |
-| `eosio-cli` | CLI build tool |
+| `eosio-cli` | CLI build, inspection, scaffolding, and WAX-CDT migration tool |
 
-**Contracts only depend on**: `eosio-contract`, `eosio-core`, `eosio-macros`
+**Contracts only depend on**: `eosio-contract`. The facade re-exports the core
+API and macros, and macro expansions resolve through it.
+
+Phase 2 provides `wax migrate <cpp-file-or-directory> --out <new-directory>`.
+Treat its output as an ABI/storage inventory and safety skeleton, never as a
+behaviorally complete port: generated entry points abort until manually ported.
+
+Phase 3 provides `wax parity <wax-cdt.abi> <rust.abi>`. Use it as the strict
+interface gate after every migration change; add `--fixtures` with C++ golden
+bytes and `--json` in CI. A passing parity report does not replace live
+behavioral replay of state, traces, authorization, RAM payer, and failures.
 
 ---
 
@@ -85,14 +95,10 @@ crate-type = ["cdylib"]
 # Using local path (within the workspace):
 [dependencies]
 eosio-contract = { path = "../../../eosio-contract" }
-eosio-core = { path = "../../../eosio-core" }
-eosio-macros = { path = "../../../eosio-macros" }
 
 # Or pulling from Nexus registry (external projects):
 # [dependencies]
-# eosio-contract = { version = "0.1", registry = "nexus" }
-# eosio-core = { version = "0.1", registry = "nexus" }
-# eosio-macros = { version = "0.1", registry = "nexus" }
+# eosio-contract = { version = "2.2", registry = "nexus" }
 ```
 
 ### Pulling crates from Nexus
@@ -125,7 +131,7 @@ cargo build --release --target wasm32v1-none -p my-contract
 ## Core Types
 
 ### `Name` — 64-bit encoded EOSIO name
-- Max 12 chars from `a-z`, `1-5`, `.`
+- Max 13 chars from `a-z`, `1-5`, `.`; the 13th is restricted to `.`, `1-5`, or `a-j`
 - Create at compile time: `n!("myaccount")` or `Name::from_str("myaccount")`
 - Create at runtime: `Name::new(raw_u64)`
 - Get raw value: `name.raw()` → `u64`
@@ -176,7 +182,7 @@ cargo build --release --target wasm32v1-none -p my-contract
 ### Manual serialization
 
 ```rust
-let mut ds = DataStream::new(256);    // Stack buffer
+let mut ds = DataStream::new(256);    // Dynamic buffer; 256 is a capacity hint
 value.pack(&mut ds);                   // Write
 let bytes = ds.as_slice();             // Get bytes
 
@@ -220,7 +226,7 @@ impl TableRow for MyRow {
 
 Primary key field types: `u64` directly, or anything with `.raw() -> u64` (`Name`, `Symbol`).
 
-Secondary index field types: `u64`, `u128`, `i64`, `Name`, `Symbol`.
+Secondary index field types: `u64`, `u128`, `i64`, `f64`, `Name`, `Symbol`, `Checksum256`.
 
 ### PrimaryTable API
 
@@ -273,7 +279,7 @@ PrimaryTable::new(self.get_self(), owner, n!("balances"))
 ```rust
 #[eosio_contract]
 impl MyContract {
-    // Action name = method name (max 12 chars, a-z/1-5/.)
+    // Action name defaults to the method name.
     #[eosio_action]
     pub fn transfer(&self, from: Name, to: Name, quantity: Asset, memo: EosioString) {
         require_auth_name(from);
@@ -281,6 +287,17 @@ impl MyContract {
     }
 }
 ```
+
+When the original C++ action name is not a Rust identifier, preserve it with
+an explicit alias:
+
+```rust
+#[eosio_action("schedule.job")]
+pub fn schedule_job(&self, user: Name) { /* ... */ }
+```
+
+One-field enums deriving `Pack` and `Unpack` are emitted as ABI variants and
+serialize as `varuint32 index + selected value`.
 
 The macro generates the `apply(receiver, code, action)` WASM entry point that:
 - Deserializes action parameters from binary
@@ -351,7 +368,7 @@ pub struct TransferLog {
     pub to: Name,
     pub quantity: Asset,
 }
-// Event name defaults to "transferlog" (struct name lowercased, max 12 chars)
+// Event name defaults to "transferlog" (struct name lowercased and validated)
 
 // Custom event name:
 #[derive(Pack, Event)]
@@ -393,6 +410,23 @@ emit_all!(
 ---
 
 ## Intrinsics (Blockchain API)
+
+### Transactions and system context
+
+```rust
+Transaction::with_action(action)             // Build an owned transaction
+transaction.send(sender_id, payer, true)     // Send/replace deferred transaction
+cancel_deferred(sender_id) -> bool            // Cancel deferred transaction
+transaction_action(kind, index) -> Action     // Read action from current transaction
+context_free_data(index) -> Option<Vec<u8>>   // Read context-free data
+sender() -> Name                              // Sender of current inline action
+current_block_number() -> u32                 // Current block number
+feature_activated(&digest) -> bool             // Protocol feature check
+code_hash(account) -> Checksum256              // Deployed code hash
+```
+
+Deferred transactions exist for C++ behavior parity but WAX-CDT marks them
+deprecated. Prefer external scheduling for new contracts.
 
 ### Authorization
 
@@ -494,12 +528,12 @@ fn add_balance(&self, owner: Name, value: Asset, payer: Name) {
 
 ## Rules & Constraints
 
-1. **Action names**: max 12 chars, `a-z`, `1-5`, `.` only
-2. **Row size**: max 1024 bytes per table row (framework limit)
-3. **Action data**: max 1024 bytes per action (framework limit)
-4. **DataStream buffer**: 1024 bytes stack-allocated
-5. **Heap**: 512 KiB max, bump allocator, no `free()`
-6. **No `std`**: all code is `#![no_std]` — no `String`, `Vec`, `HashMap`, etc.
+1. **Action names**: EOSIO names are at most 13 characters; the 13th is limited to `.`, `1-5`, or `a-j`
+2. **Row size**: dynamically allocated and bounded by chain resources
+3. **Action data**: dynamically allocated; no framework-specific 1024-byte cap
+4. **DataStream buffer**: dynamically sized; constructor capacity is only a hint
+5. **Heap**: bump allocator with no `free()`; growth is bounded by the chain's WASM memory limit
+6. **No `std`**: all contract code is `#![no_std]`; framework wire types may use the `alloc` crate
 7. **Strings**: use `EosioString` (serializable) or `&str` (temporary)
 8. **RAM payer**: every `emplace` requires a `payer: Name` who pays for storage
 9. **Auth**: always `require_auth_name()` before mutating state for that account

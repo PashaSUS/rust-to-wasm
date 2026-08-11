@@ -47,12 +47,12 @@
     {
       "name": "hi",
       "type": "hi",
-      "ricardian_contract": ""
+      "ricardian_contract": "Say hello to `user`. Requires user's authorization.\nIncrements a per-user greeting counter stored on-chain."
     },
     {
       "name": "clear",
       "type": "clear",
-      "ricardian_contract": ""
+      "ricardian_contract": "Clear a user's greeting record. Requires user's auth."
     },
     {
       "name": "cls",
@@ -69,7 +69,16 @@
       "type": "greeting"
     }
   ],
-  "ricardian_clauses": [],
+  "ricardian_clauses": [
+    {
+      "id": "hi::contract",
+      "body": "Say hello to `user`. Requires user's authorization.\nIncrements a per-user greeting counter stored on-chain."
+    },
+    {
+      "id": "clear::contract",
+      "body": "Clear a user's greeting record. Requires user's auth."
+    }
+  ],
   "error_messages": [],
   "abi_extensions": [],
   "variants": [],

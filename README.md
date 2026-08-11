@@ -2,6 +2,14 @@
 
 Write **EOSIO** and **WAX** smart contracts in Rust, compiled to WebAssembly.
 
+Version 2.3 Phase 3 adds an automated WAX-CDT parity gate. `wax parity`
+semantically compares the legacy and Rust ABIs, replays binary fixtures through
+both, verifies external golden bytes, and emits text or JSON diagnostics. It
+builds on the safe Phase 2 `wax migrate` workflow. See the
+[Phase 3 parity guide](PHASE3_PARITY.md), [Phase 2 migration guide](PHASE2_MIGRATION.md),
+[Phase 1 compatibility guide](PHASE1_COMPATIBILITY.md), and
+[Phase 0 migration guide](MIGRATING_V1_TO_V2.md).
+
 ## Project Structure
 
 ```
@@ -42,6 +50,31 @@ Verify:
 ```powershell
 wax help
 ```
+
+## Migrate a WAX-CDT C++ contract
+
+```powershell
+wax migrate .\legacy-contract --out .\legacy-contract-rust `
+  --framework-path ..\eosio-contract
+```
+
+The command scans C++ headers and sources for contract actions, notifications,
+tables, indexes, ABI types, and runtime calls. It creates a Rust crate plus
+`MIGRATION_REPORT.md` without overwriting existing output. Generated entry
+points intentionally abort until their C++ behavior is ported and reviewed.
+
+## Validate WAX-CDT parity
+
+```powershell
+wax parity .\legacy.wax-cdt.abi .\legacy-rust.abi `
+  --fixtures .\parity-fixtures.json `
+  --json .\parity-report.json
+```
+
+The command normalizes typedefs and inherited structs, then checks actions,
+tables, variants, results, metadata, and fixture bytes. It exits nonzero on ABI
+drift, making it suitable for CI. Add `expected_hex` to fixtures captured from
+the C++ contract for an independent serialization golden.
 
 ## Quick Start
 
@@ -85,8 +118,6 @@ crate-type = ["cdylib"]
 
 [dependencies]
 eosio-contract = { path = "../eosio-contract" }
-eosio-core     = { path = "../eosio-core" }
-eosio-macros   = { path = "../eosio-macros" }
 
 [profile.release]
 opt-level = "z"
@@ -164,7 +195,7 @@ impl HelloContract {
 
 | Type | Description |
 |------|-------------|
-| `Name` | 64-bit EOSIO name (up to 12 chars: `a-z`, `1-5`, `.`) |
+| `Name` | 64-bit EOSIO name (up to 13 chars; restricted 13th character) |
 | `Symbol` | Token symbol with precision (e.g., `4,WAX`) |
 | `Asset` | Amount + Symbol (e.g., `1.0000 WAX`) |
 | `Checksum256` | SHA-256 hash |
@@ -182,6 +213,7 @@ impl HelloContract {
 | `#[derive(TableRow)]` | Auto-implement primary key for DB table rows |
 | `#[eosio_contract]` | Generate the `apply()` WASM entry point |
 | `#[eosio_action]` | Mark a method as a dispatchable action |
+| `#[eosio_action("chain.name")]` | Give a Rust method an explicit on-chain action name |
 
 ### Database (Multi-Index Tables)
 
@@ -202,12 +234,34 @@ table.lower_bound(primary_key);    // Lower bound search
 require_auth_name(account);     // Require authorization
 check(condition, "error msg");  // Assert with message
 get_self();                     // Get the contract's own Name
+sender();                       // Sender of the current inline action
+current_block_number();         // Current block number
+feature_activated(&digest);     // Protocol feature status
+code_hash(account);             // Deployed code hash
 now();                          // Current block time (µs)
 print("hello");                 // Print to console
 print_name(&name);              // Print a Name to console
 print_i64(42);                  // Print signed integer
 print_u64(42);                  // Print unsigned integer
 ```
+
+### Deferred transactions
+
+```rust
+let action = Action::from_value(
+    get_self(),
+    n!("runjob"),
+    alloc::vec![PermissionLevel::active(get_self())],
+    &(user, payload),
+);
+let mut transaction = Transaction::with_action(action);
+transaction.header.delay_sec = VarUint32(30);
+transaction.send(sender_id, user, true);
+```
+
+WAX-CDT exposes deferred transactions but marks them deprecated; prefer an
+external scheduler for new designs. The API is included so existing contracts
+can be ported without changing behavior.
 
 ## WAX-Specific Notes
 

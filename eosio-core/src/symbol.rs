@@ -9,8 +9,11 @@ impl Symbol {
     /// Create a symbol from precision and a code string (e.g., `Symbol::new(4, "EOS")`).
     pub const fn new(precision: u8, code: &str) -> Self {
         let bytes = code.as_bytes();
+        if bytes.len() > 7 {
+            panic!("symbol code exceeds 7 characters");
+        }
         let mut raw = precision as u64;
-        let len = if bytes.len() > 7 { 7 } else { bytes.len() };
+        let len = bytes.len();
         let mut i = 0;
         while i < len {
             raw |= (bytes[i] as u64) << (8 * (i + 1));
@@ -44,6 +47,12 @@ impl Symbol {
     pub const fn raw(&self) -> u64 {
         self.0
     }
+
+    /// CDT-compatible symbol validation: precision <= 18 and a non-empty,
+    /// contiguous uppercase A-Z code.
+    pub fn is_valid(&self) -> bool {
+        self.precision() <= 18 && crate::SymbolCode::new(self.code_raw()).is_valid()
+    }
 }
 
 pub struct SymbolCodeBuf {
@@ -53,9 +62,7 @@ pub struct SymbolCodeBuf {
 
 impl SymbolCodeBuf {
     pub fn as_str(&self) -> &str {
-        // SAFETY: Symbol codes are constructed from ASCII bytes only (A-Z),
-        // so the buffer is always valid UTF-8.
-        unsafe { core::str::from_utf8_unchecked(&self.buf[..self.len]) }
+        core::str::from_utf8(&self.buf[..self.len]).unwrap_or("<invalid>")
     }
 }
 
@@ -79,4 +86,19 @@ macro_rules! sym {
     ($prec:expr, $code:expr) => {
         $crate::Symbol::new($prec, $code)
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_cdt_symbol_rules_and_formats_invalid_raw_values_safely() {
+        assert!(Symbol::new(8, "WAX").is_valid());
+        assert!(!Symbol::new(19, "WAX").is_valid());
+        assert!(!Symbol::new(8, "wax").is_valid());
+
+        let invalid_utf8 = Symbol((0xffu64 << 8) | 8);
+        assert_eq!(invalid_utf8.code().as_str(), "<invalid>");
+    }
 }

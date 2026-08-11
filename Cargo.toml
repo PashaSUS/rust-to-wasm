@@ -10,6 +10,8 @@ members = [
     "examples/contracts/example-nft",
     "examples/contracts/example-hello",
     "examples/contracts/example-events",
+    "examples/contracts/example-deferred",
+    "examples/migration/generated-legacy-token",
     "examples/signer/sign-transfer",
     "examples/signer/get-table-rows",
     "examples/signer/custom-action",
@@ -17,7 +19,7 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "1.0.0"
+version = "2.3.0"
 edition = "2021"
 license = "MIT"
 

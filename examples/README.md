@@ -1,12 +1,14 @@
 # Examples — EOSIO/WAX Rust Smart Contracts
 
-Three example contracts demonstrating how to build EOSIO/WAX smart contracts in Rust.
+Five example contracts demonstrating how to build EOSIO/WAX smart contracts in Rust.
 
 | Example | Description | Actions | Tables |
 |---------|-------------|---------|--------|
 | **example-hello** | Minimal hello-world with counter | `hi`, `clear` | `greetings` |
 | **example-token** | Full eosio.token-style fungible token | `create`, `issue`, `transfer`, `retire`, `open`, `close` | `accounts`, `stat` |
 | **example-nft** | Simple NFT (collections, minting, transfers) | `createcol`, `mint`, `transfer`, `burn` | `config`, `collections`, `assets` |
+| **example-events** | Typed event emission | event actions | `config`, `logs` |
+| **example-deferred** | Deferred calls, action aliases, ABI variants and `onerror` | `schedule.job`, `canceljob`, `runjob` | â€” |
 
 ---
 
@@ -41,6 +43,20 @@ cleos -u https://testnet.waxsweden.org set contract test.pasha \
     example_hello.wasm example_hello.abi
 ```
 
+### Validate a migrated WAX-CDT contract
+
+The `migration/parity` directory contains a reference WAX-CDT ABI and reusable
+binary fixtures. Compare it with the ABI generated from the Rust skeleton:
+
+```powershell
+wax parity migration/parity/legacy-token.wax-cdt.abi `
+  migration/generated-legacy-token/legacytoken_migration.abi `
+  --fixtures migration/parity/legacy-token.fixtures.json
+```
+
+The command must report `EXACT` before the interface portion of a migration is
+complete. Behavioral replay against C++ and Rust deployments is still required.
+
 ---
 
 ## Writing a Contract
@@ -66,8 +82,6 @@ crate-type = ["cdylib"]
 
 [dependencies]
 eosio-contract = { path = "../eosio-contract" }
-eosio-core     = { path = "../eosio-core" }
-eosio-macros   = { path = "../eosio-macros" }
 ```
 
 Add the crate to the workspace `Cargo.toml` members list.
@@ -125,14 +139,14 @@ pub fn transfer(&self, from: Name, to: Name, quantity: Asset, memo: Name) {
 **Rules:**
 - The method must take `&self` as the first parameter
 - All other parameters are automatically deserialized from the action data
-- The action name on-chain is the method name (max 12 chars, lowercase a-z, 1-5, `.`)
+- The action name defaults to the method name; use `#[eosio_action("chain.name")]` when Rust identifier rules differ
 - Use `require_auth_name(account)` to check authorization
 
 ### Type mapping (Rust ↔ EOSIO ABI)
 
 | Rust type | ABI type | Description |
 |-----------|----------|-------------|
-| `Name` | `name` | 12-char EOSIO account/table name |
+| `Name` | `name` | EOSIO name (up to 13 characters, with a restricted 13th) |
 | `Asset` | `asset` | Amount + symbol (e.g. `"1.0000 WAX"`) |
 | `Symbol` | `symbol` | Token symbol + precision |
 | `u64` | `uint64` | Unsigned 64-bit integer |

@@ -1,13 +1,14 @@
 /// EOSIO Name — a 64-bit encoded account/action name.
 ///
-/// EOSIO names are up to 12 characters from the set `a-z`, `1-5`, and `.`.
-/// They are packed into a `u64` using base-32 encoding.
+/// EOSIO names are up to 13 characters from the set `a-z`, `1-5`, and `.`.
+/// The thirteenth character is restricted to `.`, `1-5`, or `a-j` because it
+/// occupies four bits. Names are packed into a `u64` using CDT's encoding.
 ///
 /// # Examples
-/// ```
+/// ```ignore
 /// use eosio_core::Name;
 /// let n = Name::from_str("eosio.token");
-/// assert_eq!(n.to_str(), "eosio.token");
+/// assert_eq!(n.to_str().as_str(), "eosio.token");
 /// ```
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 #[repr(transparent)]
@@ -20,23 +21,42 @@ impl Name {
 
     /// Encode a string into an EOSIO name.
     pub const fn from_str(s: &str) -> Self {
+        match Self::try_from_str(s) {
+            Some(name) => name,
+            None => panic!("invalid EOSIO name"),
+        }
+    }
+
+    /// Fallible name encoding suitable for dynamic input.
+    pub const fn try_from_str(s: &str) -> Option<Self> {
         let bytes = s.as_bytes();
+        if bytes.len() > 13 {
+            return None;
+        }
         let mut value: u64 = 0;
         let len = if bytes.len() > 12 { 12 } else { bytes.len() };
         let mut i = 0;
         while i < len {
-            let c = char_to_value(bytes[i]);
-            if i < 12 {
-                value |= (c as u64 & 0x1f) << (64 - 5 * (i + 1));
-            }
+            let c = match char_to_value(bytes[i]) {
+                Some(value) => value,
+                None => return None,
+            };
+            value |= (c as u64 & 0x1f) << (64 - 5 * (i + 1));
             i += 1;
         }
         // 13th character occupies only 4 bits
         if bytes.len() > 12 {
-            let c = char_to_value(bytes[12]);
+            let c = match char_to_value(bytes[12]) {
+                Some(value) if value <= 0x0f => value,
+                _ => return None,
+            };
             value |= (c as u64) & 0x0f;
         }
-        Self(value)
+        Some(Self(value))
+    }
+
+    pub const fn is_valid_str(s: &str) -> bool {
+        Self::try_from_str(s).is_some()
     }
 
     /// Decode back to a string buffer (max 13 chars).
@@ -64,12 +84,12 @@ impl Name {
     }
 }
 
-const fn char_to_value(c: u8) -> u8 {
+const fn char_to_value(c: u8) -> Option<u8> {
     match c {
-        b'.' => 0,
-        b'1'..=b'5' => (c - b'1') + 1,
-        b'a'..=b'z' => (c - b'a') + 6,
-        _ => 0,
+        b'.' => Some(0),
+        b'1'..=b'5' => Some((c - b'1') + 1),
+        b'a'..=b'z' => Some((c - b'a') + 6),
+        _ => None,
     }
 }
 
@@ -118,4 +138,19 @@ macro_rules! n {
     ($s:expr) => {
         $crate::Name::from_str($s)
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_full_cdt_name_domain_without_truncation() {
+        assert!(Name::is_valid_str("abcdefghijkl1"));
+        assert!(Name::is_valid_str("abcdefghijklj"));
+        assert!(!Name::is_valid_str("abcdefghijklz"));
+        assert!(!Name::is_valid_str("fourteencharsxx"));
+        assert!(!Name::is_valid_str("invalid_name"));
+        assert_eq!(Name::try_from_str("invalid_name"), None);
+    }
 }

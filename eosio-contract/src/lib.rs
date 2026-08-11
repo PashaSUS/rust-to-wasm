@@ -72,30 +72,31 @@ mod allocator {
     static mut INITIALISED: bool = false;
 
     const PAGE_SIZE: usize = 65536;
-    const MAX_HEAP: usize = 512 * 1024;
 
     extern "C" {
         static __heap_base: u8;
     }
 
-    #[no_mangle]
-    pub unsafe extern "C" fn malloc(size: usize) -> *mut u8 {
+    unsafe fn out_of_memory() -> ! {
+        eosio_core::eosio_assert_message(0, b"out of memory".as_ptr(), 13);
+        core::arch::wasm32::unreachable()
+    }
+
+    unsafe fn allocate(size: usize, align: usize) -> *mut u8 {
         if !INITIALISED {
             INITIALISED = true;
             HEAP_POS = (&__heap_base as *const u8) as usize;
         }
 
+        if size > usize::MAX - 7 || HEAP_POS > usize::MAX - (align - 1) {
+            out_of_memory();
+        }
         let aligned_size = (size + 7) & !7;
-        let ptr = HEAP_POS;
+        let ptr = (HEAP_POS + (align - 1)) & !(align - 1);
         let new_pos = ptr + aligned_size;
 
-        if new_pos > MAX_HEAP || new_pos < ptr {
-            eosio_core::eosio_assert_message(
-                0,
-                b"out of memory".as_ptr(),
-                13,
-            );
-            core::arch::wasm32::unreachable()
+        if new_pos < ptr {
+            out_of_memory();
         }
 
         // Grow memory if needed
@@ -104,17 +105,17 @@ mod allocator {
             let pages_needed =
                 (new_pos - current_bytes + PAGE_SIZE - 1) / PAGE_SIZE;
             if core::arch::wasm32::memory_grow(0, pages_needed) == usize::MAX {
-                eosio_core::eosio_assert_message(
-                    0,
-                    b"out of memory".as_ptr(),
-                    13,
-                );
-                core::arch::wasm32::unreachable()
+                out_of_memory();
             }
         }
 
         HEAP_POS = new_pos;
         ptr as *mut u8
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn malloc(size: usize) -> *mut u8 {
+        allocate(size, 8)
     }
 
     #[no_mangle]
@@ -127,7 +128,7 @@ mod allocator {
 
     unsafe impl core::alloc::GlobalAlloc for BumpAllocator {
         unsafe fn alloc(&self, layout: core::alloc::Layout) -> *mut u8 {
-            malloc(layout.size())
+            allocate(layout.size(), layout.align().max(8))
         }
 
         unsafe fn dealloc(&self, _ptr: *mut u8, _layout: core::alloc::Layout) {

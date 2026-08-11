@@ -20,8 +20,7 @@ impl Asset {
 
     /// Check that an asset is valid (positive precision, valid symbol, in-range amount).
     pub fn is_valid(&self) -> bool {
-        self.symbol.precision() <= 18
-            && self.symbol.code_raw() != 0
+        self.symbol.is_valid()
             && self.amount >= Self::MIN_AMOUNT
             && self.amount <= Self::MAX_AMOUNT
     }

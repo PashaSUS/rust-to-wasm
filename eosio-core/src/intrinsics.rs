@@ -154,27 +154,20 @@ extern "C" {
 /// Abort the WASM execution with a message if the condition is false.
 pub fn check(condition: bool, msg: &str) {
     if !condition {
+        #[cfg(target_arch = "wasm32")]
         unsafe {
             eosio_assert_message(0, msg.as_ptr(), msg.len() as u32);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        panic!("{}", msg);
     }
 }
 
-/// Maximum action data size we accept. Actions larger than this abort
-/// the transaction to prevent buffer-overflow exploits.
-const MAX_ACTION_DATA: u32 = 1024;
-
 /// Read the full action data from the blockchain into a buffer.
-/// Aborts the transaction if the action data exceeds the internal buffer
-/// size to prevent silent truncation and corrupt deserialization.
-pub fn read_action() -> [u8; 1024] {
-    let mut buf = [0u8; 1024];
+pub fn read_action() -> alloc::vec::Vec<u8> {
+    let size = unsafe { action_data_size() };
+    let mut buf = alloc::vec![0u8; size as usize];
     unsafe {
-        let size = action_data_size();
-        crate::check(
-            size <= MAX_ACTION_DATA,
-            "action data too large",
-        );
         read_action_data(buf.as_mut_ptr(), size);
     }
     buf
@@ -252,31 +245,30 @@ pub fn current_transaction_size() -> u32 {
     unsafe { transaction_size() }
 }
 
-/// Read the enclosing transaction into a fixed-size buffer.
-///
-/// Aborts if the transaction is larger than 1024 bytes (framework cap to keep
-/// the buffer stack-allocated and to mirror the action-data limit).
-pub fn read_current_transaction() -> ([u8; 1024], usize) {
+/// Read the complete enclosing transaction without a framework size cap.
+pub fn read_current_transaction() -> alloc::vec::Vec<u8> {
     let size = current_transaction_size();
-    crate::check(size <= 1024, "transaction too large to read");
-    let mut buf = [0u8; 1024];
+    let mut buf = alloc::vec![0u8; size as usize];
     unsafe {
         read_transaction(buf.as_mut_ptr(), size);
     }
-    (buf, size as usize)
+    buf
 }
 
-/// Get the active producers (up to 21).
-pub fn active_producers() -> ([crate::Name; 21], usize) {
-    let mut raw = [0u64; 21];
-    let written = unsafe { get_active_producers(raw.as_mut_ptr(), 21 * 8) };
-    let count = (written as usize) / 8;
-    let count = if count > 21 { 21 } else { count };
-    let mut out = [crate::Name(0); 21];
-    let mut i = 0;
-    while i < count {
-        out[i] = crate::Name(raw[i]);
-        i += 1;
+/// Get the complete active producer schedule without assuming a 21-producer cap.
+pub fn active_producers() -> alloc::vec::Vec<crate::Name> {
+    let required = unsafe { get_active_producers(core::ptr::null_mut(), 0) } as usize;
+    crate::check(
+        required.is_multiple_of(core::mem::size_of::<u64>()),
+        "invalid producer data size",
+    );
+    if required == 0 {
+        return alloc::vec::Vec::new();
     }
-    (out, count)
+
+    let count = required / core::mem::size_of::<u64>();
+    let mut raw = alloc::vec![0u64; count];
+    let written = unsafe { get_active_producers(raw.as_mut_ptr(), required as u32) } as usize;
+    crate::check(written == required, "active producer schedule changed while reading");
+    raw.into_iter().map(crate::Name).collect()
 }

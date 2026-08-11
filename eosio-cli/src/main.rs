@@ -5,7 +5,9 @@ use std::process::{self, Command};
 
 mod abi;
 mod abi_gen;
+mod migrate;
 mod new_contract;
+mod parity;
 mod wasm_patch;
 
 const WASM_TARGET: &str = "wasm32v1-none";
@@ -23,6 +25,8 @@ fn main() {
         "new" => cmd_new(&args[2..]),
         "deploy" => cmd_deploy(&args[2..]),
         "inspect" => cmd_inspect(&args[2..]),
+        "migrate" => cmd_migrate(&args[2..]),
+        "parity" => cmd_parity(&args[2..]),
         "clean" => cmd_clean(),
         "help" | "--help" | "-h" => print_usage(),
         other => {
@@ -45,6 +49,8 @@ COMMANDS:
     new     <name>               Scaffold a new contract crate
     deploy  <crate> [OPTIONS]    Deploy a contract to chain
     inspect <crate>              Inspect the WASM for post-MVP features
+    migrate <file-or-dir>        Generate a safe Rust migration skeleton and report
+    parity  <cdt.abi> <rust.abi> Compare ABIs and replay binary fixtures
     clean                        Clean build artifacts
     help                         Show this help message
 
@@ -56,6 +62,16 @@ DEPLOY OPTIONS:
     --account <name>             Account to deploy to (default: test.pasha)
     --url <endpoint>             Chain API URL (default: testnet.waxsweden.org)
 
+MIGRATE OPTIONS:
+    --out <dir>                  New output directory (existing paths are rejected)
+    --contract <name>            Override the discovered contract name
+    --framework-path <path>      Path used for the eosio-contract dependency
+
+PARITY OPTIONS:
+    --fixtures <file>            Replay JSON values against both ABIs and golden bytes
+    --json <file>                Write a machine-readable parity report
+    --allow-additive             Accept candidate-only ABI additions
+
 EXAMPLES:
     wax build example-token
     wax build example-token --output ./deploy
@@ -63,9 +79,47 @@ EXAMPLES:
     wax new my-nft
     wax deploy example-token --account test.pasha
     wax inspect example-token
+    wax migrate ./legacy-token --out ./legacy-token-rust
+    wax parity ./legacy.abi ./rust.abi --fixtures ./parity.json
     wax clean
 "#
     );
+}
+
+fn cmd_parity(args: &[String]) {
+    match parity::run(args) {
+        Ok(summary) => {
+            print!("{}", parity::render(&summary.report));
+            if let Some(path) = summary.json_path {
+                println!("    JSON report: {}", path.display());
+            }
+            if !summary.report.accepted {
+                process::exit(2);
+            }
+        }
+        Err(error) => {
+            eprintln!("Error: {error}");
+            process::exit(1);
+        }
+    }
+}
+
+fn cmd_migrate(args: &[String]) {
+    match migrate::run(args) {
+        Ok(summary) => {
+            println!("==> Migration skeleton created at {}/", summary.output.display());
+            println!(
+                "    Contract: {} | actions: {} | notifications: {} | tables: {}",
+                summary.contract, summary.actions, summary.notifications, summary.tables
+            );
+            println!("    Review {} migration TODO(s) before deployment.", summary.todos);
+            println!("    Report: {}/MIGRATION_REPORT.md", summary.output.display());
+        }
+        Err(error) => {
+            eprintln!("Error: {error}");
+            process::exit(1);
+        }
+    }
 }
 
 // ————————————————————————————————————————————————————————

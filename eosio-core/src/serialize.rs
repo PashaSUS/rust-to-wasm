@@ -3,6 +3,10 @@
 /// All EOSIO data is serialized as little-endian. Vectors are prefixed with a
 /// varuint32 length. Strings are UTF-8 vectors.
 
+use alloc::vec::Vec;
+
+/// Default allocation hint retained for callers that do not know the packed size.
+/// This is not a serialization limit; `DataStream` grows as needed.
 pub const DATASTREAM_STACK_CAPACITY: usize = 1024;
 
 /// Errors returned by the fallible serialization API.
@@ -11,6 +15,8 @@ pub enum Error {
     BufferTooSmall { requested: usize, remaining: usize },
     CapacityExceeded { requested: usize, capacity: usize },
     InvalidBool(u8),
+    InvalidVariant(u8),
+    InvalidVariantIndex(u32),
     InvalidUtf8,
     VarUint32TooLong,
     TrailingBytes { remaining: usize },
@@ -39,6 +45,14 @@ impl core::fmt::Display for Error {
                 f.write_str("invalid bool: ")?;
                 write!(f, "{}", v)
             }
+            Self::InvalidVariant(v) => {
+                f.write_str("invalid variant tag: ")?;
+                write!(f, "{}", v)
+            }
+            Self::InvalidVariantIndex(v) => {
+                f.write_str("invalid variant index: ")?;
+                write!(f, "{}", v)
+            }
             Self::InvalidUtf8 => f.write_str("invalid utf-8"),
             Self::VarUint32TooLong => f.write_str("varuint32 too large"),
             Self::TrailingBytes { remaining } => {
@@ -55,6 +69,8 @@ impl Error {
             Self::BufferTooSmall { .. } => "datastream read overrun",
             Self::CapacityExceeded { .. } => "datastream write overflow",
             Self::InvalidBool(_) => "invalid bool encoding",
+            Self::InvalidVariant(_) => "invalid variant tag",
+            Self::InvalidVariantIndex(_) => "invalid variant index",
             Self::InvalidUtf8 => "invalid utf-8 string",
             Self::VarUint32TooLong => "varuint32 too large",
             Self::TrailingBytes { .. } => "trailing bytes after decode",
@@ -72,33 +88,40 @@ impl Error {
     }
 }
 
-/// A stack-backed byte buffer used for packing/unpacking.
+/// A dynamically-sized byte buffer used for packing and unpacking.
 ///
-/// The requested capacity is honored up to `DATASTREAM_STACK_CAPACITY`. Writes
-/// beyond that capacity return an error through the fallible API.
+/// `capacity` is only an allocation hint. The stream grows as needed, matching
+/// WAX-CDT's exact-size/dynamic serialization paths instead of imposing a
+/// framework-specific wire-size ceiling.
 pub struct DataStream {
-    buf: [u8; DATASTREAM_STACK_CAPACITY],
+    buf: Vec<u8>,
     pos: usize,
-    len: usize,
-    capacity: usize,
 }
 
 impl DataStream {
     pub fn new(capacity: usize) -> Self {
         Self {
-            buf: [0u8; DATASTREAM_STACK_CAPACITY],
+            buf: Vec::with_capacity(capacity),
             pos: 0,
-            len: 0,
-            capacity: core::cmp::min(capacity, DATASTREAM_STACK_CAPACITY),
         }
+    }
+
+    /// Read the current action data directly into a `DataStream` for unpacking.
+    pub fn from_action_data() -> Self {
+        let size = crate::intrinsics::get_action_data_size() as usize;
+        let mut buf = alloc::vec![0u8; size];
+        unsafe {
+            crate::intrinsics::read_action_data(buf.as_mut_ptr(), size as u32);
+        }
+        Self { buf, pos: 0 }
     }
 
     /// Create a `DataStream` from raw bytes for unpacking.
     pub fn try_from_bytes(data: &[u8]) -> Result<Self> {
-        let mut ds = Self::new(data.len());
-        ds.try_write_bytes(data)?;
-        ds.reset();
-        Ok(ds)
+        Ok(Self {
+            buf: data.to_vec(),
+            pos: 0,
+        })
     }
 
     /// Create a `DataStream` from raw bytes for unpacking.
@@ -110,11 +133,15 @@ impl DataStream {
     }
 
     pub fn capacity(&self) -> usize {
-        self.capacity
+        self.buf.capacity()
     }
 
     pub fn len(&self) -> usize {
-        self.len
+        self.buf.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.buf.is_empty()
     }
 
     pub fn position(&self) -> usize {
@@ -122,11 +149,11 @@ impl DataStream {
     }
 
     pub fn remaining(&self) -> usize {
-        self.len.saturating_sub(self.pos)
+        self.buf.len().saturating_sub(self.pos)
     }
 
     pub fn remaining_capacity(&self) -> usize {
-        self.capacity.saturating_sub(self.len)
+        self.buf.capacity().saturating_sub(self.buf.len())
     }
 
     pub fn is_finished(&self) -> bool {
@@ -161,15 +188,8 @@ impl DataStream {
     }
 
     pub fn try_write_byte(&mut self, b: u8) -> Result<()> {
-        if self.len >= self.capacity {
-            return Err(Error::CapacityExceeded {
-                requested: self.len + 1,
-                capacity: self.capacity,
-            });
-        }
-        self.buf[self.len] = b;
-        self.len += 1;
-        self.pos = self.len;
+        self.buf.push(b);
+        self.pos = self.buf.len();
         Ok(())
     }
 
@@ -180,18 +200,8 @@ impl DataStream {
     }
 
     pub fn try_write_bytes(&mut self, data: &[u8]) -> Result<()> {
-        if data.len() > self.remaining_capacity() {
-            return Err(Error::CapacityExceeded {
-                requested: self.len + data.len(),
-                capacity: self.capacity,
-            });
-        }
-
-        let start = self.len;
-        let end = start + data.len();
-        self.buf[start..end].copy_from_slice(data);
-        self.len = end;
-        self.pos = self.len;
+        self.buf.extend_from_slice(data);
+        self.pos = self.buf.len();
         Ok(())
     }
 
@@ -202,7 +212,7 @@ impl DataStream {
     }
 
     pub fn try_read_byte(&mut self) -> Result<u8> {
-        if self.pos >= self.len {
+        if self.pos >= self.buf.len() {
             return Err(Error::BufferTooSmall {
                 requested: 1,
                 remaining: 0,
@@ -250,7 +260,11 @@ impl DataStream {
     }
 
     pub fn as_slice(&self) -> &[u8] {
-        &self.buf[..self.len]
+        self.buf.as_slice()
+    }
+
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.buf
     }
 
     pub fn reset(&mut self) {
@@ -259,7 +273,7 @@ impl DataStream {
 
     pub fn clear(&mut self) {
         self.pos = 0;
-        self.len = 0;
+        self.buf.clear();
     }
 }
 
@@ -418,6 +432,94 @@ pub fn try_unpack_varuint32(ds: &mut DataStream) -> Result<u32> {
     }
 }
 
+/// ABI `varuint32` (`eosio::unsigned_int`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[repr(transparent)]
+pub struct VarUint32(pub u32);
+
+impl Pack for VarUint32 {
+    fn pack_size(&self) -> usize {
+        packed_varuint32_size(self.0)
+    }
+
+    fn try_pack(&self, ds: &mut DataStream) -> Result<()> {
+        try_pack_varuint32(ds, self.0)
+    }
+}
+
+impl Unpack for VarUint32 {
+    fn try_unpack(ds: &mut DataStream) -> Result<Self> {
+        Ok(Self(try_unpack_varuint32(ds)?))
+    }
+}
+
+/// ABI `varint32` (`eosio::signed_int`), encoded with ZigZag + varuint32.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[repr(transparent)]
+pub struct VarInt32(pub i32);
+
+impl Pack for VarInt32 {
+    fn pack_size(&self) -> usize {
+        let encoded = ((self.0 as u32) << 1) ^ ((self.0 >> 31) as u32);
+        packed_varuint32_size(encoded)
+    }
+
+    fn try_pack(&self, ds: &mut DataStream) -> Result<()> {
+        let encoded = ((self.0 as u32) << 1) ^ ((self.0 >> 31) as u32);
+        try_pack_varuint32(ds, encoded)
+    }
+}
+
+impl Unpack for VarInt32 {
+    fn try_unpack(ds: &mut DataStream) -> Result<Self> {
+        let encoded = try_unpack_varuint32(ds)?;
+        Ok(Self(((encoded >> 1) as i32) ^ -((encoded & 1) as i32)))
+    }
+}
+
+/// ABI `bytes`: a varuint32 length followed by uninterpreted bytes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[repr(transparent)]
+pub struct Bytes(pub Vec<u8>);
+
+impl Bytes {
+    pub fn new(bytes: Vec<u8>) -> Self {
+        Self(bytes)
+    }
+
+    pub fn as_slice(&self) -> &[u8] {
+        self.0.as_slice()
+    }
+
+    pub fn into_inner(self) -> Vec<u8> {
+        self.0
+    }
+}
+
+impl From<Vec<u8>> for Bytes {
+    fn from(value: Vec<u8>) -> Self {
+        Self(value)
+    }
+}
+
+impl Pack for Bytes {
+    fn pack_size(&self) -> usize {
+        packed_varuint32_size(self.0.len() as u32) + self.0.len()
+    }
+
+    fn try_pack(&self, ds: &mut DataStream) -> Result<()> {
+        try_pack_varuint32(ds, self.0.len() as u32)?;
+        ds.try_write_bytes(self.0.as_slice())
+    }
+}
+
+impl Unpack for Bytes {
+    fn try_unpack(ds: &mut DataStream) -> Result<Self> {
+        let len = try_unpack_varuint32(ds)? as usize;
+        Ok(Self(ds.try_read_bytes(len)?.to_vec()))
+    }
+}
+
 /// Implement `Pack`/`Unpack` for a `#[repr(transparent)]` newtype wrapping `u64`.
 ///
 /// The type must have a `pub` field `.0` of type `u64` and a constructor that
@@ -466,7 +568,10 @@ impl<T: Pack> Pack for alloc::vec::Vec<T> {
 impl<T: Unpack> Unpack for alloc::vec::Vec<T> {
     fn try_unpack(ds: &mut DataStream) -> Result<Self> {
         let len = try_unpack_varuint32(ds)? as usize;
-        let mut vec = alloc::vec::Vec::with_capacity(len);
+        // Never reserve an attacker-controlled element count up front. The
+        // encoded payload bounds a useful initial capacity, and pushes grow it
+        // only after elements have actually decoded.
+        let mut vec = alloc::vec::Vec::with_capacity(core::cmp::min(len, ds.remaining()));
         for _ in 0..len {
             vec.push(T::try_unpack(ds)?);
         }
@@ -474,7 +579,7 @@ impl<T: Unpack> Unpack for alloc::vec::Vec<T> {
     }
 }
 
-// --- Tuple Pack impls (arity 2–8) ---
+// --- Tuple Pack impls (arity 1–8) ---
 
 macro_rules! impl_pack_tuple {
     ( $( $T:ident : $idx:tt ),+ ) => {
@@ -497,6 +602,7 @@ macro_rules! impl_pack_tuple {
     };
 }
 
+impl_pack_tuple!(A: 0);
 impl_pack_tuple!(A: 0, B: 1);
 impl_pack_tuple!(A: 0, B: 1, C: 2);
 impl_pack_tuple!(A: 0, B: 1, C: 2, D: 3);
@@ -602,7 +708,7 @@ impl<T: Unpack> Unpack for BinaryExtension<T> {
 // EOSIO ABIs treat `T[N]` as N elements packed contiguously *without* a length
 // prefix (in contrast to `T[]` which is varuint32-length-prefixed via `Vec<T>`).
 
-impl<T: Pack + Default + Copy, const N: usize> Pack for [T; N] {
+impl<T: Pack, const N: usize> Pack for [T; N] {
     fn pack_size(&self) -> usize {
         let mut size = 0;
         let mut i = 0;
@@ -621,12 +727,69 @@ impl<T: Pack + Default + Copy, const N: usize> Pack for [T; N] {
     }
 }
 
-impl<T: Unpack + Default + Copy, const N: usize> Unpack for [T; N] {
+impl<T: Unpack, const N: usize> Unpack for [T; N] {
     fn try_unpack(ds: &mut DataStream) -> Result<Self> {
-        let mut out: [T; N] = [T::default(); N];
-        for slot in out.iter_mut() {
-            *slot = T::try_unpack(ds)?;
+        let mut values = Vec::with_capacity(N);
+        for _ in 0..N {
+            values.push(T::try_unpack(ds)?);
         }
-        Ok(out)
+        match values.try_into() {
+            Ok(array) => Ok(array),
+            Err(_) => unreachable!("fixed array was decoded with the declared length"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cdt_varints_match_golden_vectors() {
+        let cases = [
+            (VarInt32(-1), alloc::vec![0x01]),
+            (VarInt32(0), alloc::vec![0x00]),
+            (VarInt32(1), alloc::vec![0x02]),
+            (
+                VarInt32(i32::MIN),
+                alloc::vec![0xff, 0xff, 0xff, 0xff, 0x0f],
+            ),
+        ];
+        for (value, expected) in cases {
+            let mut ds = DataStream::new(value.pack_size());
+            value.try_pack(&mut ds).unwrap();
+            assert_eq!(ds.as_slice(), expected.as_slice());
+            ds.reset();
+            assert_eq!(VarInt32::try_unpack(&mut ds).unwrap(), value);
+        }
+
+        let mut ds = DataStream::new(2);
+        VarUint32(300).try_pack(&mut ds).unwrap();
+        assert_eq!(ds.as_slice(), &[0xac, 0x02]);
+    }
+
+    #[test]
+    fn bytes_and_streams_have_no_old_1024_byte_ceiling() {
+        let value = Bytes(alloc::vec![0x5a; 4096]);
+        let mut ds = DataStream::new(value.pack_size());
+        value.try_pack(&mut ds).unwrap();
+        assert_eq!(&ds.as_slice()[..2], &[0x80, 0x20]);
+
+        ds.reset();
+        assert_eq!(Bytes::try_unpack(&mut ds).unwrap(), value);
+        ds.ensure_finished().unwrap();
+    }
+
+    #[test]
+    fn fixed_arrays_support_non_copy_abi_values() {
+        let values = [
+            crate::EosioString::from_str("one"),
+            crate::EosioString::from_str("two"),
+        ];
+        let mut ds = DataStream::new(values.pack_size());
+        values.try_pack(&mut ds).unwrap();
+        ds.reset();
+        let decoded = <[crate::EosioString; 2]>::try_unpack(&mut ds).unwrap();
+        assert!(decoded == values);
     }
 }

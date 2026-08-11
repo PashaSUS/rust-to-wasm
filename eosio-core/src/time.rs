@@ -1,19 +1,19 @@
 /// EOSIO time point in microseconds since Unix epoch.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 #[repr(transparent)]
-pub struct TimePoint(pub u64);
+pub struct TimePoint(pub i64);
 
 impl TimePoint {
-    pub const fn new(microseconds: u64) -> Self {
+    pub const fn new(microseconds: i64) -> Self {
         Self(microseconds)
     }
 
     pub fn now() -> Self {
-        Self(crate::now())
+        Self(crate::now() as i64)
     }
 
     /// Integer division — returns whole seconds (truncates sub-second microseconds).
-    pub const fn as_seconds(&self) -> u64 {
+    pub const fn as_seconds(&self) -> i64 {
         self.0 / 1_000_000
     }
 }
@@ -24,7 +24,21 @@ impl core::fmt::Debug for TimePoint {
     }
 }
 
-crate::serialize::impl_pack_u64_newtype!(TimePoint);
+impl crate::serialize::Pack for TimePoint {
+    fn pack_size(&self) -> usize {
+        8
+    }
+
+    fn try_pack(&self, ds: &mut crate::serialize::DataStream) -> crate::serialize::Result<()> {
+        <i64 as crate::serialize::Pack>::try_pack(&self.0, ds)
+    }
+}
+
+impl crate::serialize::Unpack for TimePoint {
+    fn try_unpack(ds: &mut crate::serialize::DataStream) -> crate::serialize::Result<Self> {
+        Ok(Self(<i64 as crate::serialize::Unpack>::try_unpack(ds)?))
+    }
+}
 
 /// EOSIO time point with second precision (used by ABI type `time_point_sec`).
 ///
@@ -168,5 +182,21 @@ impl crate::serialize::Pack for Microseconds {
 impl crate::serialize::Unpack for Microseconds {
     fn try_unpack(ds: &mut crate::serialize::DataStream) -> crate::serialize::Result<Self> {
         Ok(Self(i64::try_unpack(ds)?))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{DataStream, Pack, Unpack};
+
+    #[test]
+    fn time_point_uses_cdts_signed_int64_wire_type() {
+        let value = TimePoint(-1);
+        let mut ds = DataStream::new(8);
+        value.try_pack(&mut ds).unwrap();
+        assert_eq!(ds.as_slice(), &[0xff; 8]);
+        ds.reset();
+        assert_eq!(TimePoint::try_unpack(&mut ds).unwrap(), value);
     }
 }

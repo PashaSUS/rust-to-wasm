@@ -36,6 +36,7 @@ pub enum ResolvedType {
     Signature,
     Struct(std::string::String),
     Array(Box<ResolvedType>),
+    FixedArray(Box<ResolvedType>, usize),
     Optional(Box<ResolvedType>),
     BinaryExtension(Box<ResolvedType>),
     Variant(std::string::String),
@@ -58,6 +59,20 @@ fn resolve_inner(abi: &AbiDef, type_name: &str, depth: usize) -> Option<Resolved
     if let Some(inner) = name.strip_suffix("[]") {
         let resolved = resolve_inner(abi, inner, depth + 1)?;
         return Some(ResolvedType::Array(Box::new(resolved)));
+    }
+
+    // CDT fixed-size array suffix, e.g. `uint8[33]`. Unlike `T[]`, this
+    // carries no length prefix on the wire.
+    if let Some(without_close) = name.strip_suffix(']') {
+        if let Some(open) = without_close.rfind('[') {
+            let len = without_close[open + 1..].parse::<usize>().ok()?;
+            let inner = &without_close[..open];
+            if inner.is_empty() {
+                return None;
+            }
+            let resolved = resolve_inner(abi, inner, depth + 1)?;
+            return Some(ResolvedType::FixedArray(Box::new(resolved), len));
+        }
     }
 
     // Optional suffix

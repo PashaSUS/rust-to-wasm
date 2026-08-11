@@ -17,8 +17,6 @@ crate-type = ["cdylib"]
 
 [dependencies]
 eosio-contract = {{ path = "../eosio-contract" }}
-eosio-core = {{ path = "../eosio-core" }}
-eosio-macros = {{ path = "../eosio-macros" }}
 "#
     );
     fs::write(crate_dir.join("Cargo.toml"), cargo_toml).expect("Failed to write Cargo.toml");

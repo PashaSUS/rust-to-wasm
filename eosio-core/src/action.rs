@@ -1,8 +1,10 @@
 use crate::name::Name;
+use alloc::vec::Vec;
+
 use crate::serialize::{DataStream, Pack, Result, Unpack};
 
 /// An EOSIO permission level (actor + permission).
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct PermissionLevel {
     pub actor: Name,
     pub permission: Name,
@@ -52,38 +54,95 @@ impl Unpack for PermissionLevel {
     }
 }
 
-/// An EOSIO action to be dispatched inline.
+/// An owned EOSIO action.
+///
+/// This matches CDT's `eosio::action`: it can be packed into an inline or
+/// deferred transaction and unpacked from the currently executing transaction.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct Action {
     pub account: Name,
     pub name: Name,
-    pub authorization: &'static [PermissionLevel],
-    pub data: &'static [u8],
+    pub authorization: Vec<PermissionLevel>,
+    pub data: Vec<u8>,
 }
 
 impl Action {
+    pub fn new(
+        account: Name,
+        name: Name,
+        authorization: Vec<PermissionLevel>,
+        data: Vec<u8>,
+    ) -> Self {
+        Self {
+            account,
+            name,
+            authorization,
+            data,
+        }
+    }
+
+    /// Construct an action by packing a typed argument value.
+    pub fn from_value<T: Pack>(
+        account: Name,
+        name: Name,
+        authorization: Vec<PermissionLevel>,
+        value: &T,
+    ) -> Self {
+        let mut ds = DataStream::new(value.pack_size());
+        value.pack(&mut ds);
+        Self::new(account, name, authorization, ds.into_bytes())
+    }
+
+    /// Serialize this action with the same layout as `eosio::action::send()`.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut ds = DataStream::new(self.pack_size());
+        self.pack(&mut ds);
+        ds.into_bytes()
+    }
+
     /// Send this action inline (calls the EOSIO `send_inline` intrinsic).
     pub fn send(&self) {
-        let mut ds = DataStream::new(512);
-        self.account.pack(&mut ds);
-        self.name.pack(&mut ds);
-
-        // pack authorization as a vector
-        let auth_len = self.authorization.len() as u32;
-        auth_len.pack(&mut ds);
-        for auth in self.authorization {
-            auth.pack(&mut ds);
-        }
-
-        // pack data as a vector (length prefix + raw bytes)
-        let data_len = self.data.len() as u32;
-        data_len.pack(&mut ds);
-        ds.write_bytes(self.data);
-
-        let buf = ds.as_slice();
-        // SAFETY: buf points to a valid stack buffer that outlives the FFI call.
+        let buf = self.to_bytes();
+        // SAFETY: `buf` remains alive for the duration of the host call.
         unsafe {
             crate::intrinsics::send_inline(buf.as_ptr(), buf.len() as u32);
         }
+    }
+
+    /// Send this action as a context-free inline action.
+    pub fn send_context_free(&self) {
+        let buf = self.to_bytes();
+        // SAFETY: `buf` remains alive for the duration of the host call.
+        unsafe {
+            crate::intrinsics::send_context_free_inline(buf.as_ptr(), buf.len() as u32);
+        }
+    }
+}
+
+impl Pack for Action {
+    fn pack_size(&self) -> usize {
+        self.account.pack_size()
+            + self.name.pack_size()
+            + self.authorization.pack_size()
+            + self.data.pack_size()
+    }
+
+    fn try_pack(&self, ds: &mut DataStream) -> Result<()> {
+        self.account.try_pack(ds)?;
+        self.name.try_pack(ds)?;
+        self.authorization.try_pack(ds)?;
+        self.data.try_pack(ds)
+    }
+}
+
+impl Unpack for Action {
+    fn try_unpack(ds: &mut DataStream) -> Result<Self> {
+        Ok(Self {
+            account: Name::try_unpack(ds)?,
+            name: Name::try_unpack(ds)?,
+            authorization: Vec::<PermissionLevel>::try_unpack(ds)?,
+            data: Vec::<u8>::try_unpack(ds)?,
+        })
     }
 }
 
@@ -99,8 +158,7 @@ impl Action {
 pub struct InlineAction {
     account: Name,
     action_name: Name,
-    auth_ds: DataStream,
-    auth_count: u32,
+    auths: Vec<PermissionLevel>,
     data_ds: DataStream,
 }
 
@@ -110,16 +168,14 @@ impl InlineAction {
         Self {
             account,
             action_name,
-            auth_ds: DataStream::new(64),
-            auth_count: 0,
+            auths: Vec::new(),
             data_ds: DataStream::new(256),
         }
     }
 
     /// Add an authorization entry.
     pub fn add_auth(mut self, perm: PermissionLevel) -> Self {
-        perm.pack(&mut self.auth_ds);
-        self.auth_count += 1;
+        self.auths.push(perm);
         self
     }
 
@@ -138,28 +194,29 @@ impl InlineAction {
         self
     }
 
+    /// Convert the builder into the owned CDT-compatible action type.
+    pub fn into_action(self) -> Action {
+        Action::new(
+            self.account,
+            self.action_name,
+            self.auths,
+            self.data_ds.into_bytes(),
+        )
+    }
+
+    /// Serialize the inline action using CDT-compatible vector prefixes.
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.into_action().to_bytes()
+    }
+
     /// Send the inline action.
     pub fn send(self) {
-        let mut ds = DataStream::new(512);
+        self.into_action().send();
+    }
 
-        // Pack header
-        self.account.pack(&mut ds);
-        self.action_name.pack(&mut ds);
-
-        // Pack authorization vector (count + raw pre-packed bytes)
-        self.auth_count.pack(&mut ds);
-        ds.write_bytes(self.auth_ds.as_slice());
-
-        // Pack data vector (length prefix + raw pre-packed bytes)
-        let data_bytes = self.data_ds.as_slice();
-        (data_bytes.len() as u32).pack(&mut ds);
-        ds.write_bytes(data_bytes);
-
-        let buf = ds.as_slice();
-        // SAFETY: buf points to a valid stack buffer that outlives the FFI call.
-        unsafe {
-            crate::intrinsics::send_inline(buf.as_ptr(), buf.len() as u32);
-        }
+    /// Send a context-free inline action.
+    pub fn send_context_free(self) {
+        self.into_action().send_context_free();
     }
 }
 
@@ -186,36 +243,29 @@ impl InlineAction {
 pub struct ActionWrapper {
     account: Name,
     action_name: Name,
-    auths: [PermissionLevel; 4],
-    auth_count: usize,
+    auths: Vec<PermissionLevel>,
 }
 
 impl ActionWrapper {
     /// Create a new wrapper without any authorizations.
-    pub const fn new(account: Name, action_name: Name) -> Self {
+    pub fn new(account: Name, action_name: Name) -> Self {
         Self {
             account,
             action_name,
-            auths: [PermissionLevel {
-                actor: Name(0),
-                permission: Name(0),
-            }; 4],
-            auth_count: 0,
+            auths: Vec::new(),
         }
     }
 
     /// Replace the authorization list with a single entry.
     pub fn with_auth(mut self, auth: PermissionLevel) -> Self {
-        self.auths[0] = auth;
-        self.auth_count = 1;
+        self.auths.clear();
+        self.auths.push(auth);
         self
     }
 
-    /// Append an additional authorization (up to 4 total).
+    /// Append an additional authorization.
     pub fn add_auth(mut self, auth: PermissionLevel) -> Self {
-        crate::check(self.auth_count < 4, "ActionWrapper: max 4 authorizations");
-        self.auths[self.auth_count] = auth;
-        self.auth_count += 1;
+        self.auths.push(auth);
         self
     }
 
@@ -224,30 +274,79 @@ impl ActionWrapper {
         self.with_auth(PermissionLevel::active(contract))
     }
 
-    /// Send the action with the given args (any `Pack` value, typically a tuple).
-    pub fn send<T: Pack>(&self, args: &T) {
+    /// Build an owned action with the given args.
+    pub fn to_action<T: Pack>(&self, args: &T) -> Action {
         let mut data_ds = DataStream::new(crate::serialize::DATASTREAM_STACK_CAPACITY);
         args.pack(&mut data_ds);
-        let data = data_ds.as_slice();
+        Action::new(
+            self.account,
+            self.action_name,
+            self.auths.clone(),
+            data_ds.into_bytes(),
+        )
+    }
 
-        let mut ds = DataStream::new(crate::serialize::DATASTREAM_STACK_CAPACITY);
-        self.account.pack(&mut ds);
-        self.action_name.pack(&mut ds);
+    /// Send the action with the given args (any `Pack` value, typically a tuple).
+    pub fn send<T: Pack>(&self, args: &T) {
+        self.to_action(args).send();
+    }
 
-        // authorization vector
-        (self.auth_count as u32).pack(&mut ds);
-        for i in 0..self.auth_count {
-            self.auths[i].pack(&mut ds);
-        }
+    /// Send the action as context-free inline.
+    pub fn send_context_free<T: Pack>(&self, args: &T) {
+        self.to_action(args).send_context_free();
+    }
+}
 
-        // data vector (length prefix + raw bytes)
-        (data.len() as u32).pack(&mut ds);
-        ds.write_bytes(data);
+/// Dispatch-time handling for WAX action return values.
+///
+/// `()` intentionally performs no host call. Every serializable non-unit type
+/// is packed and passed to `set_action_return_value`, keeping generated ABI
+/// `action_results` and runtime behavior in sync.
+pub trait ActionReturn {
+    fn set_action_return_value(&self);
+}
 
-        let buf = ds.as_slice();
-        // SAFETY: buf points to a stack buffer that outlives the FFI call.
+impl ActionReturn for () {
+    fn set_action_return_value(&self) {}
+}
+
+impl<T: Pack> ActionReturn for T {
+    fn set_action_return_value(&self) {
+        let mut ds = DataStream::new(self.pack_size());
+        self.pack(&mut ds);
+        let bytes = ds.as_slice();
         unsafe {
-            crate::intrinsics::send_inline(buf.as_ptr(), buf.len() as u32);
+            crate::intrinsics::set_action_return_value(bytes.as_ptr(), bytes.len() as u32);
         }
+    }
+}
+
+pub fn set_action_return<T: ActionReturn>(value: &T) {
+    value.set_action_return_value();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn action_vectors_use_varuint32_like_wax_cdt() {
+        let action = Action {
+            account: Name::from_str("eosio.token"),
+            name: Name::from_str("transfer"),
+            authorization: alloc::vec![PermissionLevel::active(Name::from_str("alice"))],
+            data: alloc::vec![0x5a; 130],
+        };
+        let bytes = action.to_bytes();
+
+        assert_eq!(bytes[16], 1);
+        assert_eq!(&bytes[33..35], &[0x82, 0x01]);
+        assert_eq!(bytes.len(), 16 + 1 + 16 + 2 + action.data.len());
+
+        let mut ds = DataStream::from_bytes(bytes.as_slice());
+        let unpacked = Action::try_unpack(&mut ds).unwrap();
+        assert_eq!(unpacked.account, action.account);
+        assert_eq!(unpacked.authorization, action.authorization);
+        assert_eq!(unpacked.data, action.data);
     }
 }

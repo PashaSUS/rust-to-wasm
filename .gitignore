@@ -5,3 +5,4 @@ Cargo.lock
 
 # Signer config contains private keys — never commit
 examples/signer/config.json
+/examples/migration

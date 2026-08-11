@@ -129,22 +129,22 @@
     {
       "name": "createcol",
       "type": "createcol",
-      "ricardian_contract": ""
+      "ricardian_contract": "Create a new NFT collection. Requires contract authority."
     },
     {
       "name": "mint",
       "type": "mint",
-      "ricardian_contract": ""
+      "ricardian_contract": "Mint a new NFT into a collection. Requires the collection author's auth."
     },
     {
       "name": "transfer",
       "type": "transfer",
-      "ricardian_contract": ""
+      "ricardian_contract": "Transfer an NFT to another account. Requires current owner's auth."
     },
     {
       "name": "burn",
       "type": "burn",
-      "ricardian_contract": ""
+      "ricardian_contract": "Burn an NFT. Requires owner's auth."
     },
     {
       "name": "cls",
@@ -168,7 +168,24 @@
       "type": "collection"
     }
   ],
-  "ricardian_clauses": [],
+  "ricardian_clauses": [
+    {
+      "id": "createcol::contract",
+      "body": "Create a new NFT collection. Requires contract authority."
+    },
+    {
+      "id": "mint::contract",
+      "body": "Mint a new NFT into a collection. Requires the collection author's auth."
+    },
+    {
+      "id": "transfer::contract",
+      "body": "Transfer an NFT to another account. Requires current owner's auth."
+    },
+    {
+      "id": "burn::contract",
+      "body": "Burn an NFT. Requires owner's auth."
+    }
+  ],
   "error_messages": [],
   "abi_extensions": [],
   "variants": [],

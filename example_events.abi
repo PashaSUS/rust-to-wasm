@@ -83,22 +83,22 @@
     {
       "name": "create",
       "type": "create",
-      "ricardian_contract": ""
+      "ricardian_contract": "Create a new item. Emits `itemcreated`."
     },
     {
       "name": "update",
       "type": "update",
-      "ricardian_contract": ""
+      "ricardian_contract": "Update an item's title. Emits `itemupdated`."
     },
     {
       "name": "remove",
       "type": "remove",
-      "ricardian_contract": ""
+      "ricardian_contract": "Remove an item. Emits `itemremoved`."
     },
     {
       "name": "transfer",
       "type": "transfer",
-      "ricardian_contract": ""
+      "ricardian_contract": "Transfer item ownership. Emits multiple events at once:\n`ownerchanged` and `itemupdated`."
     },
     {
       "name": "cls",
@@ -115,7 +115,24 @@
       "type": "item"
     }
   ],
-  "ricardian_clauses": [],
+  "ricardian_clauses": [
+    {
+      "id": "create::contract",
+      "body": "Create a new item. Emits `itemcreated`."
+    },
+    {
+      "id": "update::contract",
+      "body": "Update an item's title. Emits `itemupdated`."
+    },
+    {
+      "id": "remove::contract",
+      "body": "Remove an item. Emits `itemremoved`."
+    },
+    {
+      "id": "transfer::contract",
+      "body": "Transfer item ownership. Emits multiple events at once:\n`ownerchanged` and `itemupdated`."
+    }
+  ],
   "error_messages": [],
   "abi_extensions": [],
   "variants": [],

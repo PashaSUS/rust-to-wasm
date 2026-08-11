@@ -117,7 +117,7 @@ pub fn encode(
         }
 
         ResolvedType::TimePoint => {
-            let v = as_u64(value, "time_point")?;
+            let v = as_i64(value, "time_point")?;
             buf.extend_from_slice(&v.to_le_bytes());
         }
         ResolvedType::TimePointSec => {
@@ -200,6 +200,22 @@ pub fn encode(
                 .as_array()
                 .ok_or_else(|| AbiError::type_mismatch("array", value))?;
             write_varuint32(buf, arr.len() as u32);
+            for elem in arr {
+                encode(abi, inner, elem, buf)?;
+            }
+        }
+
+        ResolvedType::FixedArray(inner, len) => {
+            let arr = value
+                .as_array()
+                .ok_or_else(|| AbiError::type_mismatch("fixed array", value))?;
+            if arr.len() != *len {
+                return Err(AbiError::InvalidData(format!(
+                    "fixed array requires {} elements, got {}",
+                    len,
+                    arr.len()
+                )));
+            }
             for elem in arr {
                 encode(abi, inner, elem, buf)?;
             }

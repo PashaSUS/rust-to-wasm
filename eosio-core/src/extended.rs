@@ -18,7 +18,10 @@ impl SymbolCode {
     /// Create a symbol code from a string (e.g., `SymbolCode::from_str("EOS")`).
     pub const fn from_str(code: &str) -> Self {
         let bytes = code.as_bytes();
-        let len = if bytes.len() > 7 { 7 } else { bytes.len() };
+        if bytes.len() > 7 {
+            panic!("symbol code exceeds 7 characters");
+        }
+        let len = bytes.len();
         let mut raw: u64 = 0;
         let mut i = 0;
         while i < len {
@@ -39,20 +42,18 @@ impl SymbolCode {
 
     /// Check that the code is non-empty and has only A-Z characters.
     pub fn is_valid(&self) -> bool {
+        if self.0 == 0 || self.0 >> 56 != 0 {
+            return false;
+        }
         let mut tmp = self.0;
-        let mut seen = false;
-        for _ in 0..7 {
+        while tmp != 0 {
             let c = (tmp & 0xff) as u8;
-            if c == 0 {
-                break;
-            }
             if !(b'A'..=b'Z').contains(&c) {
                 return false;
             }
-            seen = true;
             tmp >>= 8;
         }
-        seen
+        true
     }
 
     /// Get the printable string form (max 7 chars).
@@ -78,8 +79,7 @@ pub struct SymbolCodeBuf {
 
 impl SymbolCodeBuf {
     pub fn as_str(&self) -> &str {
-        // SAFETY: validated to be ASCII A-Z by construction.
-        unsafe { core::str::from_utf8_unchecked(&self.buf[..self.len]) }
+        core::str::from_utf8(&self.buf[..self.len]).unwrap_or("<invalid>")
     }
 }
 

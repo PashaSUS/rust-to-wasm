@@ -14,6 +14,44 @@ use proc_macro::TokenStream;
 use quote::quote;
 use syn::{parse_macro_input, DeriveInput, Data, Fields, ItemImpl, ImplItem, FnArg, Pat, LitStr, punctuated::Punctuated, Token};
 
+fn is_valid_eosio_name(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.len() > 13 {
+        return false;
+    }
+    bytes.iter().enumerate().all(|(index, byte)| {
+        let encoded = match *byte {
+            b'.' => 0,
+            b'1'..=b'5' => (*byte - b'1') + 1,
+            b'a'..=b'z' => (*byte - b'a') + 6,
+            _ => return false,
+        };
+        index < 12 || encoded <= 0x0f
+    })
+}
+
+fn action_name(method: &syn::ImplItemFn) -> syn::Result<String> {
+    let default = method.sig.ident.to_string();
+    let Some(attr) = method.attrs.iter().find(|attr| attr.path().is_ident("eosio_action")) else {
+        return Ok(default);
+    };
+    let value = match &attr.meta {
+        syn::Meta::Path(_) => default,
+        syn::Meta::List(_) => attr.parse_args::<LitStr>()?.value(),
+        _ => return Err(syn::Error::new_spanned(
+            attr,
+            "use #[eosio_action] or #[eosio_action(\"chain.name\")]",
+        )),
+    };
+    if !is_valid_eosio_name(&value) {
+        return Err(syn::Error::new_spanned(
+            attr,
+            "action name is not a valid EOSIO name",
+        ));
+    }
+    Ok(value)
+}
+
 /// Derive `Pack` for a struct — packs each field in order.
 #[proc_macro_derive(Pack)]
 pub fn derive_pack(input: TokenStream) -> TokenStream {
@@ -21,37 +59,73 @@ pub fn derive_pack(input: TokenStream) -> TokenStream {
     let name = &input.ident;
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
 
-    let fields = match &input.data {
-        Data::Struct(data) => match &data.fields {
-            Fields::Named(fields) => &fields.named,
-            _ => return syn::Error::new_spanned(name, "Pack can only be derived for structs with named fields")
-                .to_compile_error().into(),
-        },
-        _ => return syn::Error::new_spanned(name, "Pack can only be derived for structs")
+    let (size_body, pack_body) = match &input.data {
+        Data::Struct(data) => {
+            let accesses: Vec<proc_macro2::TokenStream> = match &data.fields {
+                Fields::Named(fields) => fields.named.iter().map(|field| {
+                    let ident = field.ident.as_ref().unwrap();
+                    quote! { #ident }
+                }).collect(),
+                Fields::Unnamed(fields) => fields.unnamed.iter().enumerate().map(|(index, _)| {
+                    let index = syn::Index::from(index);
+                    quote! { #index }
+                }).collect(),
+                Fields::Unit => Vec::new(),
+            };
+            let size_stmts = accesses.iter().map(|field| quote! {
+                size += self.#field.pack_size();
+            });
+            let pack_stmts = accesses.iter().map(|field| quote! {
+                self.#field.try_pack(ds)?;
+            });
+            (
+                quote! { let mut size = 0usize; #(#size_stmts)* size },
+                quote! { #(#pack_stmts)* Ok(()) },
+            )
+        }
+        Data::Enum(data) => {
+            let mut size_arms = Vec::new();
+            let mut pack_arms = Vec::new();
+            for (index, variant) in data.variants.iter().enumerate() {
+                let variant_name = &variant.ident;
+                let field = match &variant.fields {
+                    Fields::Unnamed(fields) if fields.unnamed.len() == 1 => &fields.unnamed[0],
+                    _ => return syn::Error::new_spanned(
+                        variant,
+                        "ABI variant alternatives must contain exactly one unnamed field",
+                    ).to_compile_error().into(),
+                };
+                let _ = field;
+                let tag = index as u32;
+                size_arms.push(quote! {
+                    Self::#variant_name(value) => {
+                        eosio_contract::VarUint32(#tag).pack_size() + value.pack_size()
+                    }
+                });
+                pack_arms.push(quote! {
+                    Self::#variant_name(value) => {
+                        eosio_contract::VarUint32(#tag).try_pack(ds)?;
+                        value.try_pack(ds)
+                    }
+                });
+            }
+            (
+                quote! { match self { #(#size_arms,)* } },
+                quote! { match self { #(#pack_arms,)* } },
+            )
+        }
+        Data::Union(_) => return syn::Error::new_spanned(name, "Pack cannot be derived for unions")
             .to_compile_error().into(),
     };
 
-    let pack_stmts = fields.iter().map(|f| {
-        let ident = &f.ident;
-        quote! { self.#ident.try_pack(ds)?; }
-    });
-
-    let size_stmts = fields.iter().map(|f| {
-        let ident = &f.ident;
-        quote! { size += self.#ident.pack_size(); }
-    });
-
     let expanded = quote! {
-        impl #impl_generics eosio_core::Pack for #name #ty_generics #where_clause {
+        impl #impl_generics eosio_contract::Pack for #name #ty_generics #where_clause {
             fn pack_size(&self) -> usize {
-                let mut size = 0usize;
-                #(#size_stmts)*
-                size
+                #size_body
             }
 
-            fn try_pack(&self, ds: &mut eosio_core::DataStream) -> eosio_core::SerializeResult<()> {
-                #(#pack_stmts)*
-                Ok(())
+            fn try_pack(&self, ds: &mut eosio_contract::DataStream) -> eosio_contract::SerializeResult<()> {
+                #pack_body
             }
         }
     };
@@ -66,28 +140,56 @@ pub fn derive_unpack(input: TokenStream) -> TokenStream {
     let name = &input.ident;
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
 
-    let fields = match &input.data {
+    let unpack_body = match &input.data {
         Data::Struct(data) => match &data.fields {
-            Fields::Named(fields) => &fields.named,
-            _ => return syn::Error::new_spanned(name, "Unpack can only be derived for structs with named fields")
-                .to_compile_error().into(),
+            Fields::Named(fields) => {
+                let fields = fields.named.iter().map(|field| {
+                    let ident = field.ident.as_ref().unwrap();
+                    let ty = &field.ty;
+                    quote! { #ident: <#ty as eosio_contract::Unpack>::try_unpack(ds)?, }
+                });
+                quote! { Ok(Self { #(#fields)* }) }
+            }
+            Fields::Unnamed(fields) => {
+                let fields = fields.unnamed.iter().map(|field| {
+                    let ty = &field.ty;
+                    quote! { <#ty as eosio_contract::Unpack>::try_unpack(ds)?, }
+                });
+                quote! { Ok(Self(#(#fields)*)) }
+            }
+            Fields::Unit => quote! { Ok(Self) },
         },
-        _ => return syn::Error::new_spanned(name, "Unpack can only be derived for structs")
+        Data::Enum(data) => {
+            let mut arms = Vec::new();
+            for (index, variant) in data.variants.iter().enumerate() {
+                let variant_name = &variant.ident;
+                let ty = match &variant.fields {
+                    Fields::Unnamed(fields) if fields.unnamed.len() == 1 => &fields.unnamed[0].ty,
+                    _ => return syn::Error::new_spanned(
+                        variant,
+                        "ABI variant alternatives must contain exactly one unnamed field",
+                    ).to_compile_error().into(),
+                };
+                let tag = index as u32;
+                arms.push(quote! {
+                    #tag => Ok(Self::#variant_name(<#ty as eosio_contract::Unpack>::try_unpack(ds)?))
+                });
+            }
+            quote! {
+                match eosio_contract::VarUint32::try_unpack(ds)?.0 {
+                    #(#arms,)*
+                    tag => Err(eosio_contract::SerializeError::InvalidVariantIndex(tag)),
+                }
+            }
+        }
+        Data::Union(_) => return syn::Error::new_spanned(name, "Unpack cannot be derived for unions")
             .to_compile_error().into(),
     };
 
-    let unpack_stmts = fields.iter().map(|f| {
-        let ident = &f.ident;
-        let ty = &f.ty;
-        quote! { #ident: <#ty as eosio_core::Unpack>::try_unpack(ds)?, }
-    });
-
     let expanded = quote! {
-        impl #impl_generics eosio_core::Unpack for #name #ty_generics #where_clause {
-            fn try_unpack(ds: &mut eosio_core::DataStream) -> eosio_core::SerializeResult<Self> {
-                Ok(Self {
-                    #(#unpack_stmts)*
-                })
+        impl #impl_generics eosio_contract::Unpack for #name #ty_generics #where_clause {
+            fn try_unpack(ds: &mut eosio_contract::DataStream) -> eosio_contract::SerializeResult<Self> {
+                #unpack_body
             }
         }
     };
@@ -153,6 +255,11 @@ pub fn derive_table_row(input: TokenStream) -> TokenStream {
         .collect();
 
     let num_sec = secondary_fields.len();
+    if num_sec > 16 {
+        return syn::Error::new_spanned(name, "WAX-CDT multi_index supports at most 16 secondary indexes")
+            .to_compile_error()
+            .into();
+    }
 
     let secondary_arms: Vec<_> = secondary_fields
         .iter()
@@ -169,10 +276,10 @@ pub fn derive_table_row(input: TokenStream) -> TokenStream {
         quote! {
             fn num_secondary_indexes() -> usize { #num_sec }
 
-            fn secondary_key(&self, index: usize) -> eosio_core::SecondaryValue {
+            fn secondary_key(&self, index: usize) -> eosio_contract::SecondaryValue {
                 match index {
                     #(#secondary_arms)*
-                    _ => eosio_core::SecondaryValue::U64(0),
+                    _ => eosio_contract::SecondaryValue::U64(0),
                 }
             }
         }
@@ -181,7 +288,7 @@ pub fn derive_table_row(input: TokenStream) -> TokenStream {
     };
 
     let expanded = quote! {
-        impl #impl_generics eosio_core::TableRow for #name #ty_generics #where_clause {
+        impl #impl_generics eosio_contract::TableRow for #name #ty_generics #where_clause {
             fn primary_key(&self) -> u64 {
                 #pk_expr
             }
@@ -232,20 +339,23 @@ pub fn derive_event(input: TokenStream) -> TokenStream {
         .find(|a| a.path().is_ident("event_name"))
         .and_then(|a| a.parse_args::<LitStr>().ok())
         .map(|lit| lit.value())
-        .unwrap_or_else(|| {
-            let s = name.to_string().to_lowercase();
-            // EOSIO names are max 12 chars
-            if s.len() > 12 { s[..12].to_string() } else { s }
-        });
+        .unwrap_or_else(|| name.to_string().to_lowercase());
+
+    if !is_valid_eosio_name(&event_name_str) {
+        return syn::Error::new_spanned(
+            name,
+            "event name is not a valid EOSIO name; set #[event_name(\"valid.name\")]",
+        ).to_compile_error().into();
+    }
 
     let expanded = quote! {
-        impl #impl_generics eosio_core::EmitEvent for #name #ty_generics #where_clause {
-            fn event_name(&self) -> eosio_core::Name {
-                eosio_core::Name::from_str(#event_name_str)
+        impl #impl_generics eosio_contract::EmitEvent for #name #ty_generics #where_clause {
+            fn event_name(&self) -> eosio_contract::Name {
+                eosio_contract::Name::from_str(#event_name_str)
             }
 
-            fn pack_event(&self, ds: &mut eosio_core::DataStream) {
-                eosio_core::Pack::pack(self, ds);
+            fn pack_event(&self, ds: &mut eosio_contract::DataStream) {
+                eosio_contract::Pack::pack(self, ds);
             }
         }
     };
@@ -278,13 +388,15 @@ fn make_secondary_expr(ident: &syn::Ident, ty: &syn::Type) -> proc_macro2::Token
     };
 
     match type_name.as_deref() {
-        Some("u64") => quote! { eosio_core::SecondaryValue::U64(self.#ident) },
-        Some("u128") => quote! { eosio_core::SecondaryValue::U128(self.#ident) },
-        Some("i64") => quote! { eosio_core::SecondaryValue::U64(self.#ident as u64) },
-        Some("Name") => quote! { eosio_core::SecondaryValue::U64(self.#ident.raw()) },
-        Some("Symbol") => quote! { eosio_core::SecondaryValue::U64(self.#ident.raw()) },
+        Some("u64") => quote! { eosio_contract::SecondaryValue::U64(self.#ident) },
+        Some("u128") => quote! { eosio_contract::SecondaryValue::U128(self.#ident) },
+        Some("f64") => quote! { eosio_contract::SecondaryValue::F64(self.#ident) },
+        Some("Checksum256") => quote! { eosio_contract::SecondaryValue::Checksum256(self.#ident) },
+        Some("i64") => quote! { eosio_contract::SecondaryValue::U64(self.#ident as u64) },
+        Some("Name") => quote! { eosio_contract::SecondaryValue::U64(self.#ident.raw()) },
+        Some("Symbol") => quote! { eosio_contract::SecondaryValue::U64(self.#ident.raw()) },
         // Default: assume .raw() -> u64
-        _ => quote! { eosio_core::SecondaryValue::U64(self.#ident.raw()) },
+        _ => quote! { eosio_contract::SecondaryValue::U64(self.#ident.raw()) },
     }
 }
 
@@ -315,25 +427,42 @@ fn dispatch_body(
         .iter()
         .map(|(name, ty)| {
             quote! {
-                let #name = <#ty as eosio_core::Unpack>::try_unpack(&mut ds)?;
+                let #name = <#ty as eosio_contract::Unpack>::try_unpack(&mut ds)?;
             }
         })
         .collect();
 
     let param_names: Vec<_> = params.iter().map(|(name, _)| name).collect();
 
-    quote! {
-        let action_data = eosio_core::read_action();
-        let size = eosio_core::get_action_data_size() as usize;
-        let mut ds = eosio_core::DataStream::from_bytes(&action_data[..size]);
-        let dispatch_result: eosio_core::SerializeResult<()> = (|| {
-            #(#unpack_stmts)*
-            ds.ensure_finished()?;
-            contract.#method_name(#(#param_names),*);
-            Ok(())
-        })();
-        if let Err(err) = dispatch_result {
-            err.abort();
+    if params.is_empty() {
+        quote! {
+            let dispatch_result: eosio_contract::SerializeResult<()> = (|| {
+                let mut ds = eosio_contract::DataStream::from_action_data();
+                ds.ensure_finished()?;
+                let action_result = contract.#method_name();
+                eosio_contract::set_action_return(&action_result);
+                Ok(())
+            })();
+            if let Err(err) = dispatch_result {
+                err.abort();
+            }
+        }
+    } else {
+        quote! {
+            let dispatch_result: eosio_contract::SerializeResult<()> = (|| {
+                let (#(#param_names,)*) = {
+                    let mut ds = eosio_contract::DataStream::from_action_data();
+                    #(#unpack_stmts)*
+                    ds.ensure_finished()?;
+                    (#(#param_names,)*)
+                };
+                let action_result = contract.#method_name(#(#param_names),*);
+                eosio_contract::set_action_return(&action_result);
+                Ok(())
+            })();
+            if let Err(err) = dispatch_result {
+                err.abort();
+            }
         }
     }
 }
@@ -380,6 +509,7 @@ pub fn eosio_contract(_attr: TokenStream, item: TokenStream) -> TokenStream {
     let mut specific_notify_arms = Vec::new();
     let mut wildcard_notify_arms = Vec::new();
     let mut cleaned_items = Vec::new();
+    let mut registered_action_names = Vec::<String>::new();
 
     for impl_item in &input.items {
         match impl_item {
@@ -396,12 +526,22 @@ pub fn eosio_contract(_attr: TokenStream, item: TokenStream) -> TokenStream {
 
                 if is_action {
                     let method_name = &method.sig.ident;
-                    let action_name_str = method_name.to_string();
+                    let action_name_str = match action_name(method) {
+                        Ok(name) => name,
+                        Err(error) => return error.to_compile_error().into(),
+                    };
+                    if registered_action_names.iter().any(|name| name == &action_name_str) {
+                        return syn::Error::new_spanned(
+                            method_name,
+                            "duplicate on-chain action name in contract",
+                        ).to_compile_error().into();
+                    }
+                    registered_action_names.push(action_name_str.clone());
                     let params = extract_params(method);
                     let body = dispatch_body(method_name, &params);
 
                     action_arms.push(quote! {
-                        x if x == eosio_core::Name::from_str(#action_name_str).raw() => {
+                        x if x == eosio_contract::Name::from_str(#action_name_str).raw() => {
                             #body
                         }
                     });
@@ -442,6 +582,18 @@ pub fn eosio_contract(_attr: TokenStream, item: TokenStream) -> TokenStream {
                                 "expected format \"contract::action\"",
                             ).to_compile_error().into(),
                         };
+                        if source_contract != "*" && !is_valid_eosio_name(&source_contract) {
+                            return syn::Error::new_spanned(
+                                spec,
+                                "notification source is not a valid EOSIO name",
+                            ).to_compile_error().into();
+                        }
+                        if !is_valid_eosio_name(&notify_action) {
+                            return syn::Error::new_spanned(
+                                spec,
+                                "notification action is not a valid EOSIO name",
+                            ).to_compile_error().into();
+                        }
                         conditions.push((source_contract, notify_action));
                     }
 
@@ -456,12 +608,12 @@ pub fn eosio_contract(_attr: TokenStream, item: TokenStream) -> TokenStream {
                         if sc == "*" {
                             // Wildcard: match any source contract for this action
                             quote! {
-                                notify_action == eosio_core::Name::from_str(#na).raw()
+                                notify_action == eosio_contract::Name::from_str(#na).raw()
                             }
                         } else {
                             quote! {
-                                (source_code == eosio_core::Name::from_str(#sc).raw()
-                                 && notify_action == eosio_core::Name::from_str(#na).raw())
+                                (source_code == eosio_contract::Name::from_str(#sc).raw()
+                                 && notify_action == eosio_contract::Name::from_str(#na).raw())
                             }
                         }
                     }).collect();
@@ -535,9 +687,9 @@ pub fn eosio_contract(_attr: TokenStream, item: TokenStream) -> TokenStream {
         #[no_mangle]
         pub extern "C" fn apply(receiver: u64, code: u64, action: u64) {
             let contract = <#struct_ty>::new(
-                eosio_core::Name::new(receiver),
-                eosio_core::Name::new(code),
-                eosio_core::Name::new(action),
+                eosio_contract::Name::new(receiver),
+                eosio_contract::Name::new(code),
+                eosio_contract::Name::new(action),
             );
 
             if code == receiver {
