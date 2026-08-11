@@ -19,7 +19,9 @@ pub trait TableRow: Pack + Unpack {
     fn primary_key(&self) -> u64;
 
     /// Number of secondary indexes this table has. Override when using secondary indexes.
-    fn num_secondary_indexes() -> usize { 0 }
+    fn num_secondary_indexes() -> usize {
+        0
+    }
 
     /// Return the secondary key value for the given index number (0-based).
     /// Override this when using `#[secondary]` fields.
@@ -98,8 +100,17 @@ impl SecondaryIndex {
     ///
     /// `index_num` is 0-based and must be smaller than 16. CDT requires the
     /// primary table name to fit in 12 characters so its low nibble is unused.
-    pub fn new(code: Name, scope: Name, primary_table: Name, index_num: usize, kind: SecondaryKind) -> Self {
-        crate::check(index_num < 16, "multi_index supports at most 16 secondary indexes");
+    pub fn new(
+        code: Name,
+        scope: Name,
+        primary_table: Name,
+        index_num: usize,
+        kind: SecondaryKind,
+    ) -> Self {
+        crate::check(
+            index_num < 16,
+            "multi_index supports at most 16 secondary indexes",
+        );
         crate::check(
             primary_table.0 & 0x0f == 0,
             "multi_index table name must be at most 12 characters",
@@ -146,10 +157,22 @@ impl SecondaryIndex {
                     crate::intrinsics::db_idx128_store(scope, self.table, payer.0, primary_key, v);
                 }
                 (SecondaryKind::IdxDouble, SecondaryValue::F64(v)) => {
-                    crate::intrinsics::db_idx_double_store(scope, self.table, payer.0, primary_key, v);
+                    crate::intrinsics::db_idx_double_store(
+                        scope,
+                        self.table,
+                        payer.0,
+                        primary_key,
+                        v,
+                    );
                 }
                 (SecondaryKind::IdxLongDouble, SecondaryValue::F128(v)) => {
-                    crate::intrinsics::db_idx_long_double_store(scope, self.table, payer.0, primary_key, v);
+                    crate::intrinsics::db_idx_long_double_store(
+                        scope,
+                        self.table,
+                        payer.0,
+                        primary_key,
+                        v,
+                    );
                 }
                 (SecondaryKind::Idx256, SecondaryValue::Checksum256(c)) => {
                     crate::intrinsics::db_idx256_store(
@@ -175,7 +198,11 @@ impl SecondaryIndex {
                 (SecondaryKind::Idx64, SecondaryValue::U64(v)) => {
                     let mut current: u64 = 0;
                     let itr = crate::intrinsics::db_idx64_find_primary(
-                        self.code.0, self.scope.0, self.table, &mut current, primary_key,
+                        self.code.0,
+                        self.scope.0,
+                        self.table,
+                        &mut current,
+                        primary_key,
                     );
                     if itr >= 0 {
                         crate::intrinsics::db_idx64_update(itr, payer.0, v);
@@ -184,7 +211,11 @@ impl SecondaryIndex {
                 (SecondaryKind::Idx128, SecondaryValue::U128(v)) => {
                     let mut current: u128 = 0;
                     let itr = crate::intrinsics::db_idx128_find_primary(
-                        self.code.0, self.scope.0, self.table, &mut current, primary_key,
+                        self.code.0,
+                        self.scope.0,
+                        self.table,
+                        &mut current,
+                        primary_key,
                     );
                     if itr >= 0 {
                         crate::intrinsics::db_idx128_update(itr, payer.0, v);
@@ -193,7 +224,11 @@ impl SecondaryIndex {
                 (SecondaryKind::IdxDouble, SecondaryValue::F64(v)) => {
                     let mut current: f64 = 0.0;
                     let itr = crate::intrinsics::db_idx_double_find_primary(
-                        self.code.0, self.scope.0, self.table, &mut current, primary_key,
+                        self.code.0,
+                        self.scope.0,
+                        self.table,
+                        &mut current,
+                        primary_key,
                     );
                     if itr >= 0 {
                         crate::intrinsics::db_idx_double_update(itr, payer.0, v);
@@ -202,7 +237,11 @@ impl SecondaryIndex {
                 (SecondaryKind::IdxLongDouble, SecondaryValue::F128(v)) => {
                     let mut current: u128 = 0;
                     let itr = crate::intrinsics::db_idx_long_double_find_primary(
-                        self.code.0, self.scope.0, self.table, &mut current, primary_key,
+                        self.code.0,
+                        self.scope.0,
+                        self.table,
+                        &mut current,
+                        primary_key,
                     );
                     if itr >= 0 {
                         crate::intrinsics::db_idx_long_double_update(itr, payer.0, v);
@@ -241,7 +280,11 @@ impl SecondaryIndex {
                 SecondaryKind::Idx64 => {
                     let mut current: u64 = 0;
                     let itr = crate::intrinsics::db_idx64_find_primary(
-                        self.code.0, self.scope.0, self.table, &mut current, primary_key,
+                        self.code.0,
+                        self.scope.0,
+                        self.table,
+                        &mut current,
+                        primary_key,
                     );
                     if itr >= 0 {
                         crate::intrinsics::db_idx64_remove(itr);
@@ -250,7 +293,11 @@ impl SecondaryIndex {
                 SecondaryKind::Idx128 => {
                     let mut current: u128 = 0;
                     let itr = crate::intrinsics::db_idx128_find_primary(
-                        self.code.0, self.scope.0, self.table, &mut current, primary_key,
+                        self.code.0,
+                        self.scope.0,
+                        self.table,
+                        &mut current,
+                        primary_key,
                     );
                     if itr >= 0 {
                         crate::intrinsics::db_idx128_remove(itr);
@@ -259,7 +306,11 @@ impl SecondaryIndex {
                 SecondaryKind::IdxDouble => {
                     let mut current: f64 = 0.0;
                     let itr = crate::intrinsics::db_idx_double_find_primary(
-                        self.code.0, self.scope.0, self.table, &mut current, primary_key,
+                        self.code.0,
+                        self.scope.0,
+                        self.table,
+                        &mut current,
+                        primary_key,
                     );
                     if itr >= 0 {
                         crate::intrinsics::db_idx_double_remove(itr);
@@ -268,7 +319,11 @@ impl SecondaryIndex {
                 SecondaryKind::IdxLongDouble => {
                     let mut current: u128 = 0;
                     let itr = crate::intrinsics::db_idx_long_double_find_primary(
-                        self.code.0, self.scope.0, self.table, &mut current, primary_key,
+                        self.code.0,
+                        self.scope.0,
+                        self.table,
+                        &mut current,
+                        primary_key,
                     );
                     if itr >= 0 {
                         crate::intrinsics::db_idx_long_double_remove(itr);
@@ -299,22 +354,38 @@ impl SecondaryIndex {
             match (self.kind, value) {
                 (SecondaryKind::Idx64, SecondaryValue::U64(v)) => {
                     crate::intrinsics::db_idx64_find_secondary(
-                        self.code.0, self.scope.0, self.table, v, &mut primary,
+                        self.code.0,
+                        self.scope.0,
+                        self.table,
+                        v,
+                        &mut primary,
                     )
                 }
                 (SecondaryKind::Idx128, SecondaryValue::U128(v)) => {
                     crate::intrinsics::db_idx128_find_secondary(
-                        self.code.0, self.scope.0, self.table, v, &mut primary,
+                        self.code.0,
+                        self.scope.0,
+                        self.table,
+                        v,
+                        &mut primary,
                     )
                 }
                 (SecondaryKind::IdxDouble, SecondaryValue::F64(v)) => {
                     crate::intrinsics::db_idx_double_find_secondary(
-                        self.code.0, self.scope.0, self.table, v, &mut primary,
+                        self.code.0,
+                        self.scope.0,
+                        self.table,
+                        v,
+                        &mut primary,
                     )
                 }
                 (SecondaryKind::IdxLongDouble, SecondaryValue::F128(v)) => {
                     crate::intrinsics::db_idx_long_double_find_secondary(
-                        self.code.0, self.scope.0, self.table, v, &mut primary,
+                        self.code.0,
+                        self.scope.0,
+                        self.table,
+                        v,
+                        &mut primary,
                     )
                 }
                 (SecondaryKind::Idx256, SecondaryValue::Checksum256(c)) => {
@@ -330,7 +401,11 @@ impl SecondaryIndex {
                 _ => -1,
             }
         };
-        if itr < 0 { None } else { Some(primary) }
+        if itr < 0 {
+            None
+        } else {
+            Some(primary)
+        }
     }
 
     /// Lower-bound search on the secondary key. Returns the primary key of the
@@ -341,22 +416,38 @@ impl SecondaryIndex {
             match (self.kind, value) {
                 (SecondaryKind::Idx64, SecondaryValue::U64(v)) => {
                     crate::intrinsics::db_idx64_lowerbound(
-                        self.code.0, self.scope.0, self.table, v, &mut primary,
+                        self.code.0,
+                        self.scope.0,
+                        self.table,
+                        v,
+                        &mut primary,
                     )
                 }
                 (SecondaryKind::Idx128, SecondaryValue::U128(v)) => {
                     crate::intrinsics::db_idx128_lowerbound(
-                        self.code.0, self.scope.0, self.table, v, &mut primary,
+                        self.code.0,
+                        self.scope.0,
+                        self.table,
+                        v,
+                        &mut primary,
                     )
                 }
                 (SecondaryKind::IdxDouble, SecondaryValue::F64(v)) => {
                     crate::intrinsics::db_idx_double_lowerbound(
-                        self.code.0, self.scope.0, self.table, v, &mut primary,
+                        self.code.0,
+                        self.scope.0,
+                        self.table,
+                        v,
+                        &mut primary,
                     )
                 }
                 (SecondaryKind::IdxLongDouble, SecondaryValue::F128(v)) => {
                     crate::intrinsics::db_idx_long_double_lowerbound(
-                        self.code.0, self.scope.0, self.table, v, &mut primary,
+                        self.code.0,
+                        self.scope.0,
+                        self.table,
+                        v,
+                        &mut primary,
                     )
                 }
                 (SecondaryKind::Idx256, SecondaryValue::Checksum256(c)) => {
@@ -372,7 +463,11 @@ impl SecondaryIndex {
                 _ => -1,
             }
         };
-        if itr < 0 { None } else { Some(primary) }
+        if itr < 0 {
+            None
+        } else {
+            Some(primary)
+        }
     }
 
     /// Upper-bound search on the secondary key.
@@ -382,22 +477,38 @@ impl SecondaryIndex {
             match (self.kind, value) {
                 (SecondaryKind::Idx64, SecondaryValue::U64(v)) => {
                     crate::intrinsics::db_idx64_upperbound(
-                        self.code.0, self.scope.0, self.table, v, &mut primary,
+                        self.code.0,
+                        self.scope.0,
+                        self.table,
+                        v,
+                        &mut primary,
                     )
                 }
                 (SecondaryKind::Idx128, SecondaryValue::U128(v)) => {
                     crate::intrinsics::db_idx128_upperbound(
-                        self.code.0, self.scope.0, self.table, v, &mut primary,
+                        self.code.0,
+                        self.scope.0,
+                        self.table,
+                        v,
+                        &mut primary,
                     )
                 }
                 (SecondaryKind::IdxDouble, SecondaryValue::F64(v)) => {
                     crate::intrinsics::db_idx_double_upperbound(
-                        self.code.0, self.scope.0, self.table, v, &mut primary,
+                        self.code.0,
+                        self.scope.0,
+                        self.table,
+                        v,
+                        &mut primary,
                     )
                 }
                 (SecondaryKind::IdxLongDouble, SecondaryValue::F128(v)) => {
                     crate::intrinsics::db_idx_long_double_upperbound(
-                        self.code.0, self.scope.0, self.table, v, &mut primary,
+                        self.code.0,
+                        self.scope.0,
+                        self.table,
+                        v,
+                        &mut primary,
                     )
                 }
                 (SecondaryKind::Idx256, SecondaryValue::Checksum256(c)) => {
@@ -413,7 +524,11 @@ impl SecondaryIndex {
                 _ => -1,
             }
         };
-        if itr < 0 { None } else { Some(primary) }
+        if itr < 0 {
+            None
+        } else {
+            Some(primary)
+        }
     }
 
     /// End-iterator sentinel for this secondary index. Negative values mean
@@ -463,7 +578,9 @@ impl SecondaryIndex {
         unsafe {
             match self.kind {
                 SecondaryKind::Idx64 => crate::intrinsics::db_idx64_previous(iterator, primary_out),
-                SecondaryKind::Idx128 => crate::intrinsics::db_idx128_previous(iterator, primary_out),
+                SecondaryKind::Idx128 => {
+                    crate::intrinsics::db_idx128_previous(iterator, primary_out)
+                }
                 SecondaryKind::IdxDouble => {
                     crate::intrinsics::db_idx_double_previous(iterator, primary_out)
                 }
@@ -486,22 +603,38 @@ impl SecondaryIndex {
             match (self.kind, value) {
                 (SecondaryKind::Idx64, SecondaryValue::U64(v)) => {
                     crate::intrinsics::db_idx64_lowerbound(
-                        self.code.0, self.scope.0, self.table, v, &mut primary,
+                        self.code.0,
+                        self.scope.0,
+                        self.table,
+                        v,
+                        &mut primary,
                     )
                 }
                 (SecondaryKind::Idx128, SecondaryValue::U128(v)) => {
                     crate::intrinsics::db_idx128_lowerbound(
-                        self.code.0, self.scope.0, self.table, v, &mut primary,
+                        self.code.0,
+                        self.scope.0,
+                        self.table,
+                        v,
+                        &mut primary,
                     )
                 }
                 (SecondaryKind::IdxDouble, SecondaryValue::F64(v)) => {
                     crate::intrinsics::db_idx_double_lowerbound(
-                        self.code.0, self.scope.0, self.table, v, &mut primary,
+                        self.code.0,
+                        self.scope.0,
+                        self.table,
+                        v,
+                        &mut primary,
                     )
                 }
                 (SecondaryKind::IdxLongDouble, SecondaryValue::F128(v)) => {
                     crate::intrinsics::db_idx_long_double_lowerbound(
-                        self.code.0, self.scope.0, self.table, v, &mut primary,
+                        self.code.0,
+                        self.scope.0,
+                        self.table,
+                        v,
+                        &mut primary,
                     )
                 }
                 (SecondaryKind::Idx256, SecondaryValue::Checksum256(c)) => {
@@ -610,12 +743,7 @@ impl<T: TableRow> PrimaryTable<T> {
     /// Find a row by primary key. Returns `Some(row)` if found.
     pub fn find(&self, primary: u64) -> Option<T> {
         let itr = unsafe {
-            crate::intrinsics::db_find_i64(
-                self.code.0,
-                self.scope.0,
-                self.table.0,
-                primary,
-            )
+            crate::intrinsics::db_find_i64(self.code.0, self.scope.0, self.table.0, primary)
         };
         if itr < 0 {
             return None;
@@ -628,7 +756,12 @@ impl<T: TableRow> PrimaryTable<T> {
     /// - `index_num`: 0-based secondary index number
     /// - `kind`: The key type for that index
     /// - `value`: The secondary key value to search for
-    pub fn find_by_secondary(&self, index_num: usize, kind: SecondaryKind, value: &SecondaryValue) -> Option<T> {
+    pub fn find_by_secondary(
+        &self,
+        index_num: usize,
+        kind: SecondaryKind,
+        value: &SecondaryValue,
+    ) -> Option<T> {
         let idx = self.secondary_index(index_num, kind);
         let pk = idx.find(value)?;
         self.find(pk)
@@ -667,12 +800,7 @@ impl<T: TableRow> PrimaryTable<T> {
     /// Erase a row and all its secondary indexes.
     pub fn erase(&self, primary: u64) {
         let itr = unsafe {
-            crate::intrinsics::db_find_i64(
-                self.code.0,
-                self.scope.0,
-                self.table.0,
-                primary,
-            )
+            crate::intrinsics::db_find_i64(self.code.0, self.scope.0, self.table.0, primary)
         };
         if itr >= 0 {
             // Remove secondary indexes first. Without the row data we can't
@@ -680,11 +808,28 @@ impl<T: TableRow> PrimaryTable<T> {
             // matching one will actually remove anything.
             let n = T::num_secondary_indexes();
             for i in 0..n {
-                SecondaryIndex::new(self.code, self.scope, self.table, i, SecondaryKind::Idx64).remove(primary);
-                SecondaryIndex::new(self.code, self.scope, self.table, i, SecondaryKind::Idx128).remove(primary);
-                SecondaryIndex::new(self.code, self.scope, self.table, i, SecondaryKind::IdxDouble).remove(primary);
-                SecondaryIndex::new(self.code, self.scope, self.table, i, SecondaryKind::IdxLongDouble).remove(primary);
-                SecondaryIndex::new(self.code, self.scope, self.table, i, SecondaryKind::Idx256).remove(primary);
+                SecondaryIndex::new(self.code, self.scope, self.table, i, SecondaryKind::Idx64)
+                    .remove(primary);
+                SecondaryIndex::new(self.code, self.scope, self.table, i, SecondaryKind::Idx128)
+                    .remove(primary);
+                SecondaryIndex::new(
+                    self.code,
+                    self.scope,
+                    self.table,
+                    i,
+                    SecondaryKind::IdxDouble,
+                )
+                .remove(primary);
+                SecondaryIndex::new(
+                    self.code,
+                    self.scope,
+                    self.table,
+                    i,
+                    SecondaryKind::IdxLongDouble,
+                )
+                .remove(primary);
+                SecondaryIndex::new(self.code, self.scope, self.table, i, SecondaryKind::Idx256)
+                    .remove(primary);
             }
 
             unsafe {
@@ -696,19 +841,14 @@ impl<T: TableRow> PrimaryTable<T> {
     /// Erase a row using a typed row reference (properly removes all secondary indexes).
     pub fn erase_row(&self, row: &T) {
         let pk = row.primary_key();
-        let itr = unsafe {
-            crate::intrinsics::db_find_i64(
-                self.code.0,
-                self.scope.0,
-                self.table.0,
-                pk,
-            )
-        };
+        let itr =
+            unsafe { crate::intrinsics::db_find_i64(self.code.0, self.scope.0, self.table.0, pk) };
         if itr >= 0 {
             let n = T::num_secondary_indexes();
             for i in 0..n {
                 let sec_value = row.secondary_key(i);
-                let idx = SecondaryIndex::new(self.code, self.scope, self.table, i, sec_value.kind());
+                let idx =
+                    SecondaryIndex::new(self.code, self.scope, self.table, i, sec_value.kind());
                 idx.remove(pk);
             }
             unsafe {
@@ -720,12 +860,7 @@ impl<T: TableRow> PrimaryTable<T> {
     /// Check if a row with the given primary key exists.
     pub fn exists(&self, primary: u64) -> bool {
         let itr = unsafe {
-            crate::intrinsics::db_find_i64(
-                self.code.0,
-                self.scope.0,
-                self.table.0,
-                primary,
-            )
+            crate::intrinsics::db_find_i64(self.code.0, self.scope.0, self.table.0, primary)
         };
         itr >= 0
     }
@@ -733,12 +868,7 @@ impl<T: TableRow> PrimaryTable<T> {
     /// Lower-bound search: find the first row with primary key >= `primary`.
     pub fn lower_bound(&self, primary: u64) -> Option<T> {
         let itr = unsafe {
-            crate::intrinsics::db_lowerbound_i64(
-                self.code.0,
-                self.scope.0,
-                self.table.0,
-                primary,
-            )
+            crate::intrinsics::db_lowerbound_i64(self.code.0, self.scope.0, self.table.0, primary)
         };
         if itr < 0 {
             return None;
@@ -749,12 +879,7 @@ impl<T: TableRow> PrimaryTable<T> {
     /// Upper-bound search: find the first row with primary key > `primary`.
     pub fn upper_bound(&self, primary: u64) -> Option<T> {
         let itr = unsafe {
-            crate::intrinsics::db_upperbound_i64(
-                self.code.0,
-                self.scope.0,
-                self.table.0,
-                primary,
-            )
+            crate::intrinsics::db_upperbound_i64(self.code.0, self.scope.0, self.table.0, primary)
         };
         if itr < 0 {
             return None;
@@ -764,24 +889,20 @@ impl<T: TableRow> PrimaryTable<T> {
 
     /// Returns the next available primary key for auto-increment usage.
     pub fn available_primary_key(&self) -> u64 {
-        let end_itr = unsafe {
-            crate::intrinsics::db_end_i64(
-                self.code.0,
-                self.scope.0,
-                self.table.0,
-            )
-        };
+        let end_itr =
+            unsafe { crate::intrinsics::db_end_i64(self.code.0, self.scope.0, self.table.0) };
         if end_itr < 0 {
             return 0;
         }
         let mut primary: u64 = 0;
-        let prev_itr = unsafe {
-            crate::intrinsics::db_previous_i64(end_itr, &mut primary)
-        };
+        let prev_itr = unsafe { crate::intrinsics::db_previous_i64(end_itr, &mut primary) };
         if prev_itr < 0 {
             return 0;
         }
-        crate::check(primary < u64::MAX - 1, "next primary key in table is at autoincrement limit");
+        crate::check(
+            primary < u64::MAX - 1,
+            "next primary key in table is at autoincrement limit",
+        );
         primary + 1
     }
 
@@ -789,32 +910,20 @@ impl<T: TableRow> PrimaryTable<T> {
     /// Rows are visited in primary key order (ascending).
     pub fn for_each<F: FnMut(&T)>(&self, mut f: F) {
         let itr = unsafe {
-            crate::intrinsics::db_lowerbound_i64(
-                self.code.0,
-                self.scope.0,
-                self.table.0,
-                0,
-            )
+            crate::intrinsics::db_lowerbound_i64(self.code.0, self.scope.0, self.table.0, 0)
         };
         if itr < 0 {
             return;
         }
-        let end_itr = unsafe {
-            crate::intrinsics::db_end_i64(
-                self.code.0,
-                self.scope.0,
-                self.table.0,
-            )
-        };
+        let end_itr =
+            unsafe { crate::intrinsics::db_end_i64(self.code.0, self.scope.0, self.table.0) };
         let mut current = itr;
         while current >= 0 && current != end_itr {
             if let Some(row) = self.read_row(current) {
                 f(&row);
             }
             let mut next_pk: u64 = 0;
-            current = unsafe {
-                crate::intrinsics::db_next_i64(current, &mut next_pk)
-            };
+            current = unsafe { crate::intrinsics::db_next_i64(current, &mut next_pk) };
         }
     }
 
@@ -825,9 +934,7 @@ impl<T: TableRow> PrimaryTable<T> {
 
     fn read_row(&self, itr: i32) -> Option<T> {
         // SAFETY: db_get_i64 with null ptr + len=0 returns the row size without writing.
-        let size = unsafe {
-            crate::intrinsics::db_get_i64(itr, core::ptr::null_mut(), 0)
-        };
+        let size = unsafe { crate::intrinsics::db_get_i64(itr, core::ptr::null_mut(), 0) };
         if size <= 0 {
             return None;
         }
@@ -863,8 +970,14 @@ impl<T: TableRow> PrimaryTable<T> {
         max_rows: usize,
     ) -> Option<u64> {
         let count = T::num_secondary_indexes();
-        crate::check(count <= 16, "multi_index supports at most 16 secondary indexes");
-        crate::check(max_rows > 0, "secondary index migration batch must not be empty");
+        crate::check(
+            count <= 16,
+            "multi_index supports at most 16 secondary indexes",
+        );
+        crate::check(
+            max_rows > 0,
+            "secondary index migration batch must not be empty",
+        );
         if count == 0 {
             return None;
         }
@@ -880,9 +993,7 @@ impl<T: TableRow> PrimaryTable<T> {
         if iterator < 0 {
             return None;
         }
-        let end = unsafe {
-            crate::intrinsics::db_end_i64(self.code.0, self.scope.0, self.table.0)
-        };
+        let end = unsafe { crate::intrinsics::db_end_i64(self.code.0, self.scope.0, self.table.0) };
         let mut processed = 0usize;
 
         while iterator >= 0 && iterator != end && processed < max_rows {
@@ -910,14 +1021,8 @@ impl<T: TableRow> PrimaryTable<T> {
                 .remove(primary);
             }
             for (index_num, key) in keys.iter().enumerate() {
-                SecondaryIndex::new(
-                    self.code,
-                    self.scope,
-                    self.table,
-                    index_num,
-                    key.kind(),
-                )
-                .store(self.scope.0, payer, primary, key);
+                SecondaryIndex::new(self.code, self.scope, self.table, index_num, key.kind())
+                    .store(self.scope.0, payer, primary, key);
             }
 
             processed += 1;
@@ -946,30 +1051,52 @@ impl<T: TableRow> PrimaryTable<T> {
         loop {
             // db_end_i64 returns -1 if the table does not exist.
             // A valid end sentinel is always < -1 (e.g. -2, -3, ...).
-            let end = unsafe {
-                crate::intrinsics::db_end_i64(self.code.0, self.scope.0, self.table.0)
-            };
+            let end =
+                unsafe { crate::intrinsics::db_end_i64(self.code.0, self.scope.0, self.table.0) };
             if end == -1 {
                 break; // table does not exist (or all rows deleted)
             }
             let mut pk: u64 = 0;
-            let itr = unsafe {
-                crate::intrinsics::db_previous_i64(end, &mut pk)
-            };
+            let itr = unsafe { crate::intrinsics::db_previous_i64(end, &mut pk) };
             if itr < 0 {
                 break; // no rows left
             }
             // Remove secondary indexes by primary key (try all kinds)
             for i in 0..num_sec {
-                let idx64 = SecondaryIndex::new(self.code, self.scope, self.table, i, SecondaryKind::Idx64);
+                let idx64 =
+                    SecondaryIndex::new(self.code, self.scope, self.table, i, SecondaryKind::Idx64);
                 idx64.remove(pk);
-                let idx128 = SecondaryIndex::new(self.code, self.scope, self.table, i, SecondaryKind::Idx128);
+                let idx128 = SecondaryIndex::new(
+                    self.code,
+                    self.scope,
+                    self.table,
+                    i,
+                    SecondaryKind::Idx128,
+                );
                 idx128.remove(pk);
-                let idxd = SecondaryIndex::new(self.code, self.scope, self.table, i, SecondaryKind::IdxDouble);
+                let idxd = SecondaryIndex::new(
+                    self.code,
+                    self.scope,
+                    self.table,
+                    i,
+                    SecondaryKind::IdxDouble,
+                );
                 idxd.remove(pk);
-                let idxld = SecondaryIndex::new(self.code, self.scope, self.table, i, SecondaryKind::IdxLongDouble);
+                let idxld = SecondaryIndex::new(
+                    self.code,
+                    self.scope,
+                    self.table,
+                    i,
+                    SecondaryKind::IdxLongDouble,
+                );
                 idxld.remove(pk);
-                let idx256 = SecondaryIndex::new(self.code, self.scope, self.table, i, SecondaryKind::Idx256);
+                let idx256 = SecondaryIndex::new(
+                    self.code,
+                    self.scope,
+                    self.table,
+                    i,
+                    SecondaryKind::Idx256,
+                );
                 idx256.remove(pk);
             }
             unsafe {
@@ -986,16 +1113,12 @@ impl<T: TableRow> PrimaryTable<T> {
 /// admin / debug deletion where orphaned secondaries are acceptable.
 pub fn raw_clear_table(code: Name, scope: Name, table: Name) {
     loop {
-        let end = unsafe {
-            crate::intrinsics::db_end_i64(code.0, scope.0, table.0)
-        };
+        let end = unsafe { crate::intrinsics::db_end_i64(code.0, scope.0, table.0) };
         if end == -1 {
             break;
         }
         let mut pk: u64 = 0;
-        let itr = unsafe {
-            crate::intrinsics::db_previous_i64(end, &mut pk)
-        };
+        let itr = unsafe { crate::intrinsics::db_previous_i64(end, &mut pk) };
         if itr < 0 {
             break;
         }

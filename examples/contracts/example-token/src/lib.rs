@@ -134,7 +134,10 @@ impl Token {
 
         let mut st = existing.unwrap();
         require_auth_name(st.issuer);
-        check(quantity.symbol == st.supply.symbol, "symbol precision mismatch");
+        check(
+            quantity.symbol == st.supply.symbol,
+            "symbol precision mismatch",
+        );
 
         check(
             quantity.amount <= st.max_supply.amount - st.supply.amount,
@@ -203,8 +206,14 @@ impl Token {
 
         let mut st = existing.unwrap();
         require_auth_name(st.issuer);
-        check(quantity.symbol == st.supply.symbol, "symbol precision mismatch");
-        check(st.supply.amount >= quantity.amount, "quantity exceeds supply");
+        check(
+            quantity.symbol == st.supply.symbol,
+            "symbol precision mismatch",
+        );
+        check(
+            st.supply.amount >= quantity.amount,
+            "quantity exceeds supply",
+        );
 
         st.supply.amount -= quantity.amount;
         stat.modify(SAME_PAYER, &st);
@@ -221,7 +230,10 @@ impl Token {
         let stat = self.stat_table(symbol.code_raw());
         let existing = stat.find(symbol.code_raw());
         check(existing.is_some(), "symbol does not exist");
-        check(existing.unwrap().supply.symbol == symbol, "symbol precision mismatch");
+        check(
+            existing.unwrap().supply.symbol == symbol,
+            "symbol precision mismatch",
+        );
 
         let accounts = self.accounts_table(owner);
         if !accounts.exists(symbol.code_raw()) {
@@ -246,7 +258,6 @@ impl Token {
         );
         accounts.erase(symbol.code_raw());
     }
-
 }
 
 // ————————————————————————————————————————————————————————

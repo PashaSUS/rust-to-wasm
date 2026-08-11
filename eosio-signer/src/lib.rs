@@ -35,10 +35,12 @@ pub mod keys;
 pub mod signing;
 pub mod transaction;
 
-pub use api::{ChainApi, ChainInfo, BlockInfo, PushTransactionResponse, TableRowsResponse, AccountInfo};
+pub use api::{
+    AccountInfo, BlockInfo, ChainApi, ChainInfo, PushTransactionResponse, TableRowsResponse,
+};
 pub use keys::{PrivateKey, PublicKey};
-pub use signing::{sign_transaction, sign_bytes, verify_signature};
-pub use transaction::{Action, PermissionLevel, Transaction, TransactionHeader, PackedTransaction};
+pub use signing::{sign_bytes, sign_transaction, verify_signature};
+pub use transaction::{Action, PackedTransaction, PermissionLevel, Transaction, TransactionHeader};
 
 use std::fmt;
 

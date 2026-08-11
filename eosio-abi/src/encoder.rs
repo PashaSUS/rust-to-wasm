@@ -283,9 +283,9 @@ fn encode_struct(
     }
 
     for field in &st.fields {
-        let field_value = obj.get(&field.name).ok_or_else(|| {
-            AbiError::MissingField(format!("{}.{}", struct_name, field.name))
-        })?;
+        let field_value = obj
+            .get(&field.name)
+            .ok_or_else(|| AbiError::MissingField(format!("{}.{}", struct_name, field.name)))?;
         let resolved = resolve_type(abi, &field.type_)
             .ok_or_else(|| AbiError::UnknownType(field.type_.clone()))?;
         encode(abi, &resolved, field_value, buf)?;
@@ -333,8 +333,8 @@ fn encode_variant(
 
     write_varuint32(buf, idx as u32);
 
-    let resolved = resolve_type(abi, type_name)
-        .ok_or_else(|| AbiError::UnknownType(type_name.to_string()))?;
+    let resolved =
+        resolve_type(abi, type_name).ok_or_else(|| AbiError::UnknownType(type_name.to_string()))?;
     encode(abi, &resolved, &arr[1], buf)?;
 
     Ok(())

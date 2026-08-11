@@ -70,7 +70,11 @@ impl Pack for PublicKey {
         ds.try_write_byte(self.kind())?;
         match self {
             Self::K1(bytes) | Self::R1(bytes) => ds.try_write_bytes(bytes),
-            Self::WebAuthn { key, user_presence, rpid } => {
+            Self::WebAuthn {
+                key,
+                user_presence,
+                rpid,
+            } => {
                 ds.try_write_bytes(key)?;
                 user_presence.try_pack(ds)?;
                 rpid.try_pack(ds)
@@ -135,9 +139,11 @@ impl Pack for Signature {
     fn pack_size(&self) -> usize {
         match self {
             Self::K1(_) | Self::R1(_) => 66,
-            Self::WebAuthn { auth_data, client_json, .. } => {
-                66 + auth_data.pack_size() + client_json.pack_size()
-            }
+            Self::WebAuthn {
+                auth_data,
+                client_json,
+                ..
+            } => 66 + auth_data.pack_size() + client_json.pack_size(),
         }
     }
 
@@ -145,7 +151,11 @@ impl Pack for Signature {
         ds.try_write_byte(self.kind())?;
         match self {
             Self::K1(bytes) | Self::R1(bytes) => ds.try_write_bytes(bytes),
-            Self::WebAuthn { compact_signature, auth_data, client_json } => {
+            Self::WebAuthn {
+                compact_signature,
+                auth_data,
+                client_json,
+            } => {
                 ds.try_write_bytes(compact_signature)?;
                 auth_data.try_pack(ds)?;
                 client_json.try_pack(ds)

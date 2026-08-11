@@ -42,10 +42,14 @@ fn find_config() -> Option<String> {
 }
 
 fn load_config(path: &str) -> serde_json::Value {
-    let contents = std::fs::read_to_string(path)
-        .unwrap_or_else(|e| { eprintln!("Failed to read config '{}': {}", path, e); std::process::exit(1); });
-    serde_json::from_str(&contents)
-        .unwrap_or_else(|e| { eprintln!("Failed to parse config '{}': {}", path, e); std::process::exit(1); })
+    let contents = std::fs::read_to_string(path).unwrap_or_else(|e| {
+        eprintln!("Failed to read config '{}': {}", path, e);
+        std::process::exit(1);
+    });
+    serde_json::from_str(&contents).unwrap_or_else(|e| {
+        eprintln!("Failed to parse config '{}': {}", path, e);
+        std::process::exit(1);
+    })
 }
 
 fn main() {
@@ -61,12 +65,30 @@ fn main() {
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
-            "--config" => { i += 1; config_path = Some(args[i].clone()); }
-            "--code" => { i += 1; code = args[i].clone(); }
-            "--scope" => { i += 1; scope = args[i].clone(); }
-            "--table" => { i += 1; table = args[i].clone(); }
-            "--url" => { i += 1; url = args[i].clone(); }
-            "--limit" => { i += 1; limit = args[i].parse().expect("invalid limit"); }
+            "--config" => {
+                i += 1;
+                config_path = Some(args[i].clone());
+            }
+            "--code" => {
+                i += 1;
+                code = args[i].clone();
+            }
+            "--scope" => {
+                i += 1;
+                scope = args[i].clone();
+            }
+            "--table" => {
+                i += 1;
+                table = args[i].clone();
+            }
+            "--url" => {
+                i += 1;
+                url = args[i].clone();
+            }
+            "--limit" => {
+                i += 1;
+                limit = args[i].parse().expect("invalid limit");
+            }
             _ => {
                 eprintln!("Unknown argument: {}", args[i]);
                 print_usage();
@@ -82,10 +104,14 @@ fn main() {
         println!("Loading config from: {}", p);
         let cfg = load_config(p);
         if url.is_empty() {
-            if let Some(v) = cfg.get("chain_url").and_then(|v| v.as_str()) { url = v.to_string(); }
+            if let Some(v) = cfg.get("chain_url").and_then(|v| v.as_str()) {
+                url = v.to_string();
+            }
         }
     }
-    if url.is_empty() { url = "https://testnet.waxsweden.org".to_string(); }
+    if url.is_empty() {
+        url = "https://testnet.waxsweden.org".to_string();
+    }
 
     if code.is_empty() || scope.is_empty() || table.is_empty() {
         print_usage();
@@ -98,11 +124,17 @@ fn main() {
     println!("Connecting to {}...", url);
     let info = api.get_info().expect("Failed to get chain info");
     println!("Chain ID: {}", info.chain_id);
-    println!("Head block: {} ({})", info.head_block_num, info.head_block_time);
+    println!(
+        "Head block: {} ({})",
+        info.head_block_num, info.head_block_time
+    );
     println!();
 
     // 2. Read table rows
-    println!("Reading table: {}::{}::{} (limit {})", code, scope, table, limit);
+    println!(
+        "Reading table: {}::{}::{} (limit {})",
+        code, scope, table, limit
+    );
     println!("─────────────────────────────────────────────");
 
     match api.get_table_rows(&code, &scope, &table, limit) {
@@ -127,7 +159,7 @@ fn main() {
 
 fn print_usage() {
     eprintln!(
-r#"get-table-rows — Read on-chain table data
+        r#"get-table-rows — Read on-chain table data
 
 USAGE:
     get-table-rows --code <contract> --scope <scope> --table <table> [OPTIONS]
@@ -143,5 +175,6 @@ OPTIONS:
     --config <path>      Path to config.json (auto-discovered if omitted)
     --limit <n>          Max rows to fetch (default: 10)
     --url <endpoint>     Chain API URL (overrides config chain_url)
-"#);
+"#
+    );
 }

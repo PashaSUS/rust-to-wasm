@@ -82,10 +82,16 @@ pub struct Events {
 
 impl Events {
     pub fn new(receiver: Name, code: Name, action: Name) -> Self {
-        Self { receiver, _code: code, _action: action }
+        Self {
+            receiver,
+            _code: code,
+            _action: action,
+        }
     }
 
-    fn get_self(&self) -> Name { self.receiver }
+    fn get_self(&self) -> Name {
+        self.receiver
+    }
 
     fn items_table(&self) -> PrimaryTable<Item> {
         PrimaryTable::new(self.get_self(), self.get_self(), n!("items"))
@@ -102,7 +108,11 @@ impl Events {
         let table = self.items_table();
         let id = table.available_primary_key();
 
-        let item = Item { id, owner, title: title.clone() };
+        let item = Item {
+            id,
+            owner,
+            title: title.clone(),
+        };
         table.emplace(owner, &item);
 
         // Emit a single event
@@ -119,7 +129,12 @@ impl Events {
         item.title = new_title.clone();
         table.modify(item.owner, &item);
 
-        ItemUpdated { id, owner: item.owner, new_title }.emit();
+        ItemUpdated {
+            id,
+            owner: item.owner,
+            new_title,
+        }
+        .emit();
     }
 
     /// Remove an item. Emits `itemremoved`.
@@ -131,7 +146,11 @@ impl Events {
 
         table.erase(id);
 
-        ItemRemoved { id, owner: item.owner }.emit();
+        ItemRemoved {
+            id,
+            owner: item.owner,
+        }
+        .emit();
     }
 
     /// Transfer item ownership. Emits multiple events at once:
@@ -151,7 +170,11 @@ impl Events {
         // Emit multiple heterogeneous events via trait objects
         let events: &[&dyn EmitEvent] = &[
             &OwnerChanged { id, from, to },
-            &ItemUpdated { id, owner: to, new_title: item.title },
+            &ItemUpdated {
+                id,
+                owner: to,
+                new_title: item.title,
+            },
         ];
         emit_events(events);
     }

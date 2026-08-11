@@ -157,11 +157,7 @@ impl AbiCodec {
     }
 
     /// Decode action binary data into JSON.
-    pub fn decode_action(
-        &self,
-        action: &str,
-        data: &[u8],
-    ) -> Result<serde_json::Value, AbiError> {
+    pub fn decode_action(&self, action: &str, data: &[u8]) -> Result<serde_json::Value, AbiError> {
         let act = self
             .abi
             .actions
@@ -215,11 +211,7 @@ impl AbiCodec {
     }
 
     /// Decode EOSIO binary into JSON for an arbitrary named type.
-    pub fn decode_type(
-        &self,
-        type_name: &str,
-        data: &[u8],
-    ) -> Result<serde_json::Value, AbiError> {
+    pub fn decode_type(&self, type_name: &str, data: &[u8]) -> Result<serde_json::Value, AbiError> {
         let resolved = resolver::resolve_type(&self.abi, type_name)
             .ok_or_else(|| AbiError::UnknownType(type_name.to_string()))?;
         let mut reader = decoder::BinaryReader::new(data);
@@ -348,13 +340,13 @@ pub fn format_asset(amount: i64, symbol: u64) -> String {
 /// Parse a symbol string like `"4,WAX"` into its u64 representation.
 pub fn parse_symbol(s: &str) -> Result<u64, AbiError> {
     let s = s.trim();
-    let comma_idx = s
-        .find(',')
-        .ok_or_else(|| AbiError::InvalidData(format!("invalid symbol: '{}' (expected precision,CODE)", s)))?;
+    let comma_idx = s.find(',').ok_or_else(|| {
+        AbiError::InvalidData(format!("invalid symbol: '{}' (expected precision,CODE)", s))
+    })?;
 
-    let precision: u8 = s[..comma_idx]
-        .parse()
-        .map_err(|_| AbiError::InvalidData(format!("invalid symbol precision: '{}'", &s[..comma_idx])))?;
+    let precision: u8 = s[..comma_idx].parse().map_err(|_| {
+        AbiError::InvalidData(format!("invalid symbol precision: '{}'", &s[..comma_idx]))
+    })?;
 
     let code_str = &s[comma_idx + 1..];
     Ok(make_symbol(precision, code_str))
@@ -405,7 +397,10 @@ pub fn u64_to_symbol_code(raw: u64) -> String {
 
 /// Decode a hex string into bytes.
 pub fn hex_to_bytes(hex: &str) -> Result<Vec<u8>, AbiError> {
-    let hex = hex.strip_prefix("0x").or_else(|| hex.strip_prefix("0X")).unwrap_or(hex);
+    let hex = hex
+        .strip_prefix("0x")
+        .or_else(|| hex.strip_prefix("0X"))
+        .unwrap_or(hex);
 
     if hex.len() % 2 != 0 {
         return Err(AbiError::InvalidHex("odd length".into()));

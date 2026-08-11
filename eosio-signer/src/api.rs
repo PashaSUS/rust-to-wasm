@@ -2,9 +2,7 @@ use serde::Deserialize;
 
 use crate::keys::PrivateKey;
 use crate::signing::sign_transaction;
-use crate::transaction::{
-    Action, PackedTransaction, Transaction, TransactionHeader,
-};
+use crate::transaction::{Action, PackedTransaction, Transaction, TransactionHeader};
 use crate::SignerError;
 
 /// Response from `/v1/chain/get_info`.
@@ -152,7 +150,8 @@ impl ChainApi {
                     .and_then(|e| e.get("details"))
                     .and_then(|d| d.as_array())
                     .map(|details| {
-                        details.iter()
+                        details
+                            .iter()
                             .filter_map(|d| d.get("message").and_then(|m| m.as_str()))
                             .collect::<Vec<_>>()
                             .join("; ")
@@ -164,7 +163,8 @@ impl ChainApi {
                     .and_then(|w| w.as_str())
                     .unwrap_or("");
                 return Err(SignerError::ChainError(format!(
-                    "code {}: {} [{}]", code, msg, error_name
+                    "code {}: {} [{}]",
+                    code, msg, error_name
                 )));
             }
         }
@@ -330,14 +330,8 @@ fn parse_eosio_time(s: &str) -> Result<u32, SignerError> {
         )));
     }
 
-    let date_parts: Vec<u32> = parts[0]
-        .split('-')
-        .filter_map(|p| p.parse().ok())
-        .collect();
-    let time_parts: Vec<u32> = parts[1]
-        .split(':')
-        .filter_map(|p| p.parse().ok())
-        .collect();
+    let date_parts: Vec<u32> = parts[0].split('-').filter_map(|p| p.parse().ok()).collect();
+    let time_parts: Vec<u32> = parts[1].split(':').filter_map(|p| p.parse().ok()).collect();
 
     if date_parts.len() != 3 || time_parts.len() != 3 {
         return Err(SignerError::SerializationError(format!(

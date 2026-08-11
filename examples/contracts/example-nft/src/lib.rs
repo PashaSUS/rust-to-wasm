@@ -86,12 +86,7 @@ impl SimpleNft {
 
     /// Create a new NFT collection. Requires contract authority.
     #[eosio_action]
-    pub fn createcol(
-        &self,
-        collection_name: Name,
-        author: Name,
-        max_supply: u64,
-    ) {
+    pub fn createcol(&self, collection_name: Name, author: Name, max_supply: u64) {
         require_auth_name(self.receiver);
         check(is_account_name(author), "author account does not exist");
 
@@ -124,7 +119,10 @@ impl SimpleNft {
         template_id: u64,
     ) {
         require_auth_name(authorized_minter);
-        check(is_account_name(new_owner), "new_owner account does not exist");
+        check(
+            is_account_name(new_owner),
+            "new_owner account does not exist",
+        );
 
         // Verify collection exists and minter is the author
         let col_table = self.collections_table();
@@ -134,10 +132,7 @@ impl SimpleNft {
         check(col.author == authorized_minter, "not authorized to mint");
 
         if col.max_supply > 0 {
-            check(
-                col.issued_supply < col.max_supply,
-                "max supply reached",
-            );
+            check(col.issued_supply < col.max_supply, "max supply reached");
         }
 
         // Get next asset ID using available_primary_key — safe auto-increment
@@ -165,12 +160,7 @@ impl SimpleNft {
 
     /// Transfer an NFT to another account. Requires current owner's auth.
     #[eosio_action]
-    pub fn transfer(
-        &self,
-        from: Name,
-        to: Name,
-        asset_id: u64,
-    ) {
+    pub fn transfer(&self, from: Name, to: Name, asset_id: u64) {
         require_auth_name(from);
         check(from != to, "cannot transfer to self");
         check(is_account_name(to), "to account does not exist");

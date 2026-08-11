@@ -102,8 +102,7 @@ mod allocator {
         // Grow memory if needed
         let current_bytes = core::arch::wasm32::memory_size(0) * PAGE_SIZE;
         if new_pos > current_bytes {
-            let pages_needed =
-                (new_pos - current_bytes + PAGE_SIZE - 1) / PAGE_SIZE;
+            let pages_needed = (new_pos - current_bytes + PAGE_SIZE - 1) / PAGE_SIZE;
             if core::arch::wasm32::memory_grow(0, pages_needed) == usize::MAX {
                 out_of_memory();
             }

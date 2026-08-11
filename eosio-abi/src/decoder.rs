@@ -439,12 +439,9 @@ fn decode_variant(
     }
 
     let type_name = &vdef.types[idx];
-    let resolved = resolve_type(abi, type_name)
-        .ok_or_else(|| AbiError::UnknownType(type_name.clone()))?;
+    let resolved =
+        resolve_type(abi, type_name).ok_or_else(|| AbiError::UnknownType(type_name.clone()))?;
     let val = decode(abi, &resolved, reader)?;
 
-    Ok(Value::Array(vec![
-        Value::String(type_name.clone()),
-        val,
-    ]))
+    Ok(Value::Array(vec![Value::String(type_name.clone()), val]))
 }

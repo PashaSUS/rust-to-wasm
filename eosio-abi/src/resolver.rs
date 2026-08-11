@@ -115,9 +115,7 @@ fn resolve_inner(abi: &AbiDef, type_name: &str, depth: usize) -> Option<Resolved
         | "scope_name" => Some(ResolvedType::Name),
         "string" => Some(ResolvedType::String),
         "bytes" => Some(ResolvedType::Bytes),
-        "checksum256" | "transaction_id_type" | "block_id_type" => {
-            Some(ResolvedType::Checksum256)
-        }
+        "checksum256" | "transaction_id_type" | "block_id_type" => Some(ResolvedType::Checksum256),
         "checksum160" => Some(ResolvedType::Checksum160),
         "checksum512" => Some(ResolvedType::Checksum512),
         "time_point" => Some(ResolvedType::TimePoint),

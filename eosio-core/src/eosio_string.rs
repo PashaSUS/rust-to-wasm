@@ -2,7 +2,6 @@
 ///
 /// Serialized as `varuint32(length) + utf8_bytes`, exactly like
 /// `std::string`/`eosio::string` in WAX-CDT. Input is never truncated.
-
 use alloc::string::{String, ToString};
 
 use crate::serialize::{

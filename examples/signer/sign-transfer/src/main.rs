@@ -72,10 +72,14 @@ fn find_config() -> Option<String> {
 
 /// Load config values from a JSON file, returning (chain_url, private_key, actor, permission).
 fn load_config(path: &str) -> serde_json::Value {
-    let contents = std::fs::read_to_string(path)
-        .unwrap_or_else(|e| { eprintln!("Failed to read config '{}': {}", path, e); std::process::exit(1); });
-    serde_json::from_str(&contents)
-        .unwrap_or_else(|e| { eprintln!("Failed to parse config '{}': {}", path, e); std::process::exit(1); })
+    let contents = std::fs::read_to_string(path).unwrap_or_else(|e| {
+        eprintln!("Failed to read config '{}': {}", path, e);
+        std::process::exit(1);
+    });
+    serde_json::from_str(&contents).unwrap_or_else(|e| {
+        eprintln!("Failed to parse config '{}': {}", path, e);
+        std::process::exit(1);
+    })
 }
 
 fn main() {
@@ -93,14 +97,38 @@ fn main() {
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
-            "--config" => { i += 1; config_path = Some(args[i].clone()); }
-            "--key" => { i += 1; key_wif = args[i].clone(); }
-            "--from" => { i += 1; from = args[i].clone(); }
-            "--to" => { i += 1; to = args[i].clone(); }
-            "--quantity" => { i += 1; quantity = args[i].clone(); }
-            "--memo" => { i += 1; memo = args[i].clone(); }
-            "--url" => { i += 1; url = args[i].clone(); }
-            "--contract" => { i += 1; contract = args[i].clone(); }
+            "--config" => {
+                i += 1;
+                config_path = Some(args[i].clone());
+            }
+            "--key" => {
+                i += 1;
+                key_wif = args[i].clone();
+            }
+            "--from" => {
+                i += 1;
+                from = args[i].clone();
+            }
+            "--to" => {
+                i += 1;
+                to = args[i].clone();
+            }
+            "--quantity" => {
+                i += 1;
+                quantity = args[i].clone();
+            }
+            "--memo" => {
+                i += 1;
+                memo = args[i].clone();
+            }
+            "--url" => {
+                i += 1;
+                url = args[i].clone();
+            }
+            "--contract" => {
+                i += 1;
+                contract = args[i].clone();
+            }
             _ => {
                 eprintln!("Unknown argument: {}", args[i]);
                 print_usage();
@@ -120,20 +148,32 @@ fn main() {
     // Apply config defaults — CLI args take priority
     if let Some(ref cfg) = cfg {
         if url.is_empty() {
-            if let Some(v) = cfg.get("chain_url").and_then(|v| v.as_str()) { url = v.to_string(); }
+            if let Some(v) = cfg.get("chain_url").and_then(|v| v.as_str()) {
+                url = v.to_string();
+            }
         }
         if key_wif.is_empty() {
-            if let Some(v) = cfg.get("private_key").and_then(|v| v.as_str()) { key_wif = v.to_string(); }
+            if let Some(v) = cfg.get("private_key").and_then(|v| v.as_str()) {
+                key_wif = v.to_string();
+            }
         }
         if from.is_empty() {
-            if let Some(v) = cfg.get("actor").and_then(|v| v.as_str()) { from = v.to_string(); }
+            if let Some(v) = cfg.get("actor").and_then(|v| v.as_str()) {
+                from = v.to_string();
+            }
         }
         if contract.is_empty() {
-            if let Some(v) = cfg.get("token_contract").and_then(|v| v.as_str()) { contract = v.to_string(); }
+            if let Some(v) = cfg.get("token_contract").and_then(|v| v.as_str()) {
+                contract = v.to_string();
+            }
         }
     }
-    if url.is_empty() { url = "https://testnet.waxsweden.org".to_string(); }
-    if contract.is_empty() { contract = "eosio.token".to_string(); }
+    if url.is_empty() {
+        url = "https://testnet.waxsweden.org".to_string();
+    }
+    if contract.is_empty() {
+        contract = "eosio.token".to_string();
+    }
 
     if key_wif.is_empty() || from.is_empty() || to.is_empty() || quantity.is_empty() {
         print_usage();
@@ -153,14 +193,12 @@ fn main() {
         "quantity": quantity,
         "memo": memo
     });
-    let encoded = codec.encode_action("transfer", &action_data).expect("Failed to encode action");
+    let encoded = codec
+        .encode_action("transfer", &action_data)
+        .expect("Failed to encode action");
 
     // 3. Build the action
-    let mut action = Action::new(
-        &contract,
-        "transfer",
-        vec![PermissionLevel::active(&from)],
-    );
+    let mut action = Action::new(&contract, "transfer", vec![PermissionLevel::active(&from)]);
     action.set_data_bytes(encoded);
 
     // 4. Connect to chain, sign, and push
@@ -181,7 +219,7 @@ fn main() {
 
 fn print_usage() {
     eprintln!(
-r#"sign-transfer — Sign and push a token transfer
+        r#"sign-transfer — Sign and push a token transfer
 
 USAGE:
     sign-transfer --to <account> --quantity <asset> [OPTIONS]
@@ -200,5 +238,6 @@ OPTIONS:
     --from <account>     Sender account name (overrides config actor)
     --memo <string>      Transfer memo (default: "")
     --url <endpoint>     Chain API URL (overrides config chain_url)
-"#);
+"#
+    );
 }

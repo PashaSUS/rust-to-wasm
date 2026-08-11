@@ -7,7 +7,7 @@ pub fn create_contract_crate(name: &str, underscored: &str, crate_dir: &Path) {
 
     // Cargo.toml
     let cargo_toml = format!(
-r#"[package]
+        r#"[package]
 name = "{name}"
 version = "0.1.0"
 edition = "2021"
@@ -24,7 +24,7 @@ eosio-contract = {{ path = "../eosio-contract" }}
 
     // src/lib.rs
     let lib_rs = format!(
-r#"//! # {name} — EOSIO/WAX Smart Contract
+        r#"//! # {name} — EOSIO/WAX Smart Contract
 //!
 //! Deploy account: test.pasha
 
@@ -79,7 +79,7 @@ impl {struct_name} {{
 
     // ABI file
     let abi_json = format!(
-r#"{{
+        r#"{{
     "____comment": "ABI for {name} contract",
     "version": "eosio::abi/1.2",
     "types": [],

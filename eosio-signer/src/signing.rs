@@ -1,10 +1,10 @@
-use k256::ecdsa::{Signature, RecoveryId, VerifyingKey};
 use k256::ecdsa::hazmat::SignPrimitive;
-use sha2::{Sha256, Digest};
+use k256::ecdsa::{RecoveryId, Signature, VerifyingKey};
 use ripemd::Ripemd160;
+use sha2::{Digest, Sha256};
 
 use crate::keys::PrivateKey;
-use crate::transaction::{Transaction, PackedTransaction};
+use crate::transaction::{PackedTransaction, Transaction};
 
 /// The chain ID is prepended to the serialized transaction before signing.
 /// This prevents replay attacks across chains.
@@ -26,8 +26,9 @@ pub fn sign_bytes(
     chain_id: &str,
     private_key: &PrivateKey,
 ) -> Result<String, crate::SignerError> {
-    let chain_id_bytes = hex::decode(chain_id)
-        .map_err(|e| crate::SignerError::SerializationError(format!("invalid chain_id hex: {}", e)))?;
+    let chain_id_bytes = hex::decode(chain_id).map_err(|e| {
+        crate::SignerError::SerializationError(format!("invalid chain_id hex: {}", e))
+    })?;
 
     // Build the signing digest: SHA256(chain_id + packed_trx + 32-byte zero hash for context-free data)
     let mut hasher = Sha256::new();
@@ -57,7 +58,7 @@ fn is_canonical(sig_bytes: &[u8; 64]) -> bool {
     (r[0] & 0x80) == 0               // R is positive
         && !(r[0] == 0 && (r[1] & 0x80) == 0)   // R not over-padded
         && (s[0] & 0x80) == 0               // S is positive
-        && !(s[0] == 0 && (s[1] & 0x80) == 0)   // S not over-padded
+        && !(s[0] == 0 && (s[1] & 0x80) == 0) // S not over-padded
 }
 
 /// Find the correct recovery ID by trial — try all 4 IDs and pick the one
@@ -144,7 +145,8 @@ pub fn verify_signature(
 ) -> Result<bool, crate::SignerError> {
     let sig_data = decode_signature_k1(signature)?;
 
-    let recovery_id = sig_data[0].checked_sub(31)
+    let recovery_id = sig_data[0]
+        .checked_sub(31)
         .ok_or_else(|| crate::SignerError::InvalidKey("invalid signature header byte".into()))?;
 
     let mut sig_bytes = [0u8; 64];
@@ -165,18 +167,19 @@ pub fn verify_signature(
 
 /// Decode a `SIG_K1_...` string into the raw 65-byte data.
 fn decode_signature_k1(sig: &str) -> Result<Vec<u8>, crate::SignerError> {
-    let body = sig
-        .strip_prefix("SIG_K1_")
-        .ok_or_else(|| crate::SignerError::InvalidKey("signature must start with SIG_K1_".into()))?;
+    let body = sig.strip_prefix("SIG_K1_").ok_or_else(|| {
+        crate::SignerError::InvalidKey("signature must start with SIG_K1_".into())
+    })?;
 
     let decoded = bs58::decode(body)
         .into_vec()
         .map_err(|e| crate::SignerError::InvalidKey(format!("base58 decode: {}", e)))?;
 
     if decoded.len() != 69 {
-        return Err(crate::SignerError::InvalidKey(
-            format!("expected 69 bytes in signature, got {}", decoded.len()),
-        ));
+        return Err(crate::SignerError::InvalidKey(format!(
+            "expected 69 bytes in signature, got {}",
+            decoded.len()
+        )));
     }
 
     // Verify checksum

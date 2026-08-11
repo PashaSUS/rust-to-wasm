@@ -180,7 +180,11 @@ fn has_attr(attrs: &[syn::Attribute], name: &str) -> bool {
 
 fn action_name(method: &syn::ImplItemFn) -> Result<String, String> {
     let default = method.sig.ident.to_string();
-    let Some(attr) = method.attrs.iter().find(|attr| attr.path().is_ident("eosio_action")) else {
+    let Some(attr) = method
+        .attrs
+        .iter()
+        .find(|attr| attr.path().is_ident("eosio_action"))
+    else {
         return Ok(default);
     };
     match &attr.meta {
@@ -201,7 +205,11 @@ fn extract_doc_comment(attrs: &[syn::Attribute]) -> String {
             continue;
         }
         if let syn::Meta::NameValue(nv) = &attr.meta {
-            if let syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. }) = &nv.value {
+            if let syn::Expr::Lit(syn::ExprLit {
+                lit: syn::Lit::Str(s),
+                ..
+            }) = &nv.value
+            {
                 let raw = s.value();
                 // Strip leading single space that rustfmt inserts after ///
                 let trimmed = raw.strip_prefix(' ').unwrap_or(&raw).to_string();
@@ -283,7 +291,10 @@ fn abi_base_type(type_name: &str) -> String {
         }
         if let Some(without_close) = current.strip_suffix(']') {
             if let Some(open) = without_close.rfind('[') {
-                if without_close[open + 1..].chars().all(|ch| ch.is_ascii_digit()) {
+                if without_close[open + 1..]
+                    .chars()
+                    .all(|ch| ch.is_ascii_digit())
+                {
                     current = &without_close[..open];
                     continue;
                 }
@@ -319,7 +330,9 @@ fn extract_turbofish_type(expr: &syn::Expr) -> Option<String> {
             for seg in &path.path.segments {
                 if seg.ident == "PrimaryTable" {
                     if let syn::PathArguments::AngleBracketed(args) = &seg.arguments {
-                        if let Some(syn::GenericArgument::Type(syn::Type::Path(tp))) = args.args.first() {
+                        if let Some(syn::GenericArgument::Type(syn::Type::Path(tp))) =
+                            args.args.first()
+                        {
                             return tp.path.segments.last().map(|s| s.ident.to_string());
                         }
                     }
@@ -335,7 +348,12 @@ fn extract_new_table_name(expr: &syn::Expr) -> Option<String> {
     if let syn::Expr::Call(call) = expr {
         if let syn::Expr::Path(path) = &*call.func {
             let has_primary_table = path.path.segments.iter().any(|s| s.ident == "PrimaryTable");
-            let has_new = path.path.segments.last().map(|s| s.ident == "new").unwrap_or(false);
+            let has_new = path
+                .path
+                .segments
+                .last()
+                .map(|s| s.ident == "new")
+                .unwrap_or(false);
             if has_primary_table && has_new && call.args.len() >= 3 {
                 return extract_name_macro(&call.args[2]);
             }
@@ -351,7 +369,9 @@ fn extract_return_type_param(ret: &syn::ReturnType) -> Option<String> {
             for seg in &tp.path.segments {
                 if seg.ident == "PrimaryTable" {
                     if let syn::PathArguments::AngleBracketed(args) = &seg.arguments {
-                        if let Some(syn::GenericArgument::Type(syn::Type::Path(inner))) = args.args.first() {
+                        if let Some(syn::GenericArgument::Type(syn::Type::Path(inner))) =
+                            args.args.first()
+                        {
                             return inner.path.segments.last().map(|s| s.ident.to_string());
                         }
                     }
@@ -456,7 +476,9 @@ pub fn generate_abi(source_path: &Path) -> Result<String, String> {
     }
 
     // Collect all items from lib.rs + module files
-    let all_items: Vec<&syn::Item> = file.items.iter()
+    let all_items: Vec<&syn::Item> = file
+        .items
+        .iter()
         .chain(module_files.iter().flat_map(|f| f.items.iter()))
         .collect();
 
@@ -483,17 +505,21 @@ pub fn generate_abi(source_path: &Path) -> Result<String, String> {
                     table_row_names.push(struct_name);
                 }
             }
-            syn::Item::Enum(e) if has_derive(&e.attrs, "Pack") || has_derive(&e.attrs, "Unpack") => {
+            syn::Item::Enum(e)
+                if has_derive(&e.attrs, "Pack") || has_derive(&e.attrs, "Unpack") =>
+            {
                 let mut types = Vec::new();
                 for variant in &e.variants {
                     match &variant.fields {
                         syn::Fields::Unnamed(fields) if fields.unnamed.len() == 1 => {
                             types.push(rust_type_to_abi(&fields.unnamed[0].ty));
                         }
-                        _ => return Err(format!(
-                            "ABI variant {}::{} must contain exactly one unnamed field",
-                            e.ident, variant.ident
-                        )),
+                        _ => {
+                            return Err(format!(
+                                "ABI variant {}::{} must contain exactly one unnamed field",
+                                e.ident, variant.ident
+                            ))
+                        }
                     }
                 }
                 variant_defs.push(AbiVariant {
@@ -505,7 +531,12 @@ pub fn generate_abi(source_path: &Path) -> Result<String, String> {
             syn::Item::Impl(impl_block) => {
                 if impl_block.trait_.is_some() {
                     if let Some((_, path, _)) = &impl_block.trait_ {
-                        if path.segments.last().map(|s| s.ident == "TableRow").unwrap_or(false) {
+                        if path
+                            .segments
+                            .last()
+                            .map(|s| s.ident == "TableRow")
+                            .unwrap_or(false)
+                        {
                             if let syn::Type::Path(tp) = &*impl_block.self_ty {
                                 if let Some(seg) = tp.path.segments.last() {
                                     let name = seg.ident.to_string();
@@ -526,121 +557,122 @@ pub fn generate_abi(source_path: &Path) -> Result<String, String> {
     //         AND scan free functions for PrimaryTable::new calls
     for item in &all_items {
         match item {
-        syn::Item::Impl(impl_block) => {
-            let is_contract = has_attr(&impl_block.attrs, "eosio_contract");
+            syn::Item::Impl(impl_block) => {
+                let is_contract = has_attr(&impl_block.attrs, "eosio_contract");
 
-            for impl_item in &impl_block.items {
-                if let syn::ImplItem::Fn(method) = impl_item {
-                    // Detect tables from methods returning PrimaryTable<T>
-                    let return_type = extract_return_type_param(&method.sig.output);
+                for impl_item in &impl_block.items {
+                    if let syn::ImplItem::Fn(method) = impl_item {
+                        // Detect tables from methods returning PrimaryTable<T>
+                        let return_type = extract_return_type_param(&method.sig.output);
 
-                    // Scan method body for PrimaryTable::new calls
-                    let mut new_calls = Vec::new();
-                    for stmt in &method.block.stmts {
-                        scan_stmt_for_new_calls(stmt, &mut new_calls);
-                    }
+                        // Scan method body for PrimaryTable::new calls
+                        let mut new_calls = Vec::new();
+                        for stmt in &method.block.stmts {
+                            scan_stmt_for_new_calls(stmt, &mut new_calls);
+                        }
 
-                    for (table_name, turbofish_type) in &new_calls {
-                        // Prefer turbofish type, fall back to return type
-                        let row_type = turbofish_type.as_ref().or(return_type.as_ref());
-                        if let Some(row_type) = row_type {
-                            if !table_infos.iter().any(|t| t.table_name == *table_name) {
-                                table_infos.push(TableInfo {
-                                    table_name: table_name.clone(),
-                                    row_type: row_type.clone(),
-                                });
+                        for (table_name, turbofish_type) in &new_calls {
+                            // Prefer turbofish type, fall back to return type
+                            let row_type = turbofish_type.as_ref().or(return_type.as_ref());
+                            if let Some(row_type) = row_type {
+                                if !table_infos.iter().any(|t| t.table_name == *table_name) {
+                                    table_infos.push(TableInfo {
+                                        table_name: table_name.clone(),
+                                        row_type: row_type.clone(),
+                                    });
+                                }
                             }
                         }
-                    }
 
-                    // Collect eosio_action methods
-                    if is_contract && has_attr(&method.attrs, "eosio_action") {
-                        let method_type = method.sig.ident.to_string();
-                        let action_name = action_name(method)?;
-                        let params: Vec<AbiField> = method
-                            .sig
-                            .inputs
-                            .iter()
-                            .filter_map(|arg| {
-                                if let syn::FnArg::Typed(pat_type) = arg {
-                                    if let syn::Pat::Ident(pat_ident) = &*pat_type.pat {
-                                        let name = abi_identifier(&pat_ident.ident);
-                                        // Skip params starting with _ (memo conventions)
-                                        if name.starts_with('_') {
-                                            let clean = name.trim_start_matches('_');
-                                            if clean.is_empty() {
-                                                return None;
+                        // Collect eosio_action methods
+                        if is_contract && has_attr(&method.attrs, "eosio_action") {
+                            let method_type = method.sig.ident.to_string();
+                            let action_name = action_name(method)?;
+                            let params: Vec<AbiField> = method
+                                .sig
+                                .inputs
+                                .iter()
+                                .filter_map(|arg| {
+                                    if let syn::FnArg::Typed(pat_type) = arg {
+                                        if let syn::Pat::Ident(pat_ident) = &*pat_type.pat {
+                                            let name = abi_identifier(&pat_ident.ident);
+                                            // Skip params starting with _ (memo conventions)
+                                            if name.starts_with('_') {
+                                                let clean = name.trim_start_matches('_');
+                                                if clean.is_empty() {
+                                                    return None;
+                                                }
+                                                return Some(AbiField {
+                                                    name: clean.to_string(),
+                                                    ty: rust_type_to_abi(&pat_type.ty),
+                                                });
                                             }
                                             return Some(AbiField {
-                                                name: clean.to_string(),
+                                                name,
                                                 ty: rust_type_to_abi(&pat_type.ty),
                                             });
                                         }
-                                        return Some(AbiField {
-                                            name,
-                                            ty: rust_type_to_abi(&pat_type.ty),
-                                        });
                                     }
-                                }
-                                None
-                            })
-                            .collect();
+                                    None
+                                })
+                                .collect();
 
-                        action_structs.push(AbiStruct {
-                            name: method_type.clone(),
-                            base: String::new(),
-                            fields: params,
-                        });
-
-                        // Doc-comment becomes the per-action ricardian_contract.
-                        // Also emitted as a top-level ricardian_clauses entry
-                        // keyed by `<action>::contract` for compatibility with
-                        // legacy WAX/EOS tooling that expects both forms.
-                        let doc = extract_doc_comment(&method.attrs);
-                        if !doc.is_empty() {
-                            ricardian_clauses.push(AbiRicardianClause {
-                                id: format!("{}::contract", action_name),
-                                body: doc.clone(),
+                            action_structs.push(AbiStruct {
+                                name: method_type.clone(),
+                                base: String::new(),
+                                fields: params,
                             });
-                        }
 
-                        // Non-unit return types are emitted as action_results.
-                        if let Some(result_ty) = extract_action_result_type(&method.sig.output) {
-                            action_results.push(AbiActionResult {
+                            // Doc-comment becomes the per-action ricardian_contract.
+                            // Also emitted as a top-level ricardian_clauses entry
+                            // keyed by `<action>::contract` for compatibility with
+                            // legacy WAX/EOS tooling that expects both forms.
+                            let doc = extract_doc_comment(&method.attrs);
+                            if !doc.is_empty() {
+                                ricardian_clauses.push(AbiRicardianClause {
+                                    id: format!("{}::contract", action_name),
+                                    body: doc.clone(),
+                                });
+                            }
+
+                            // Non-unit return types are emitted as action_results.
+                            if let Some(result_ty) = extract_action_result_type(&method.sig.output)
+                            {
+                                action_results.push(AbiActionResult {
+                                    name: action_name.clone(),
+                                    result_type: result_ty,
+                                });
+                            }
+
+                            actions.push(AbiAction {
                                 name: action_name.clone(),
-                                result_type: result_ty,
+                                ty: method_type,
+                                ricardian_contract: doc,
                             });
                         }
-
-                        actions.push(AbiAction {
-                            name: action_name.clone(),
-                            ty: method_type,
-                            ricardian_contract: doc,
-                        });
                     }
                 }
             }
-        }
-        // Scan free functions for PrimaryTable::new calls (e.g. table constructors)
-        syn::Item::Fn(func) => {
-            let return_type = extract_return_type_param(&func.sig.output);
-            let mut new_calls = Vec::new();
-            for stmt in &func.block.stmts {
-                scan_stmt_for_new_calls(stmt, &mut new_calls);
-            }
-            for (table_name, turbofish_type) in &new_calls {
-                let row_type = turbofish_type.as_ref().or(return_type.as_ref());
-                if let Some(row_type) = row_type {
-                    if !table_infos.iter().any(|t| t.table_name == *table_name) {
-                        table_infos.push(TableInfo {
-                            table_name: table_name.clone(),
-                            row_type: row_type.clone(),
-                        });
+            // Scan free functions for PrimaryTable::new calls (e.g. table constructors)
+            syn::Item::Fn(func) => {
+                let return_type = extract_return_type_param(&func.sig.output);
+                let mut new_calls = Vec::new();
+                for stmt in &func.block.stmts {
+                    scan_stmt_for_new_calls(stmt, &mut new_calls);
+                }
+                for (table_name, turbofish_type) in &new_calls {
+                    let row_type = turbofish_type.as_ref().or(return_type.as_ref());
+                    if let Some(row_type) = row_type {
+                        if !table_infos.iter().any(|t| t.table_name == *table_name) {
+                            table_infos.push(TableInfo {
+                                table_name: table_name.clone(),
+                                row_type: row_type.clone(),
+                            });
+                        }
                     }
                 }
             }
-        }
-        _ => {}
+            _ => {}
         }
     }
 
@@ -667,17 +699,43 @@ pub fn generate_abi(source_path: &Path) -> Result<String, String> {
     // Resolve auxiliary types: any non-primitive type referenced in struct fields
     // (e.g. PointsEntry used in Vec<PointsEntry>) must also be emitted as a struct.
     let primitives: &[&str] = &[
-        "bool", "uint8", "uint16", "uint32", "uint64", "uint128",
-        "int8", "int16", "int32", "int64", "int128", "float32", "float64",
-        "name", "asset", "extended_asset", "symbol", "extended_symbol", "symbol_code",
-        "string", "checksum160", "checksum256", "checksum512",
-        "time_point", "time_point_sec", "block_timestamp_type", "microseconds",
-        "public_key", "signature", "permission_level", "bytes",
+        "bool",
+        "uint8",
+        "uint16",
+        "uint32",
+        "uint64",
+        "uint128",
+        "int8",
+        "int16",
+        "int32",
+        "int64",
+        "int128",
+        "float32",
+        "float64",
+        "name",
+        "asset",
+        "extended_asset",
+        "symbol",
+        "extended_symbol",
+        "symbol_code",
+        "string",
+        "checksum160",
+        "checksum256",
+        "checksum512",
+        "time_point",
+        "time_point_sec",
+        "block_timestamp_type",
+        "microseconds",
+        "public_key",
+        "signature",
+        "permission_level",
+        "bytes",
     ];
     let mut resolved = true;
     while resolved {
         resolved = false;
-        let mut referenced: Vec<String> = structs.iter()
+        let mut referenced: Vec<String> = structs
+            .iter()
             .flat_map(|s| s.fields.iter())
             .map(|f| abi_base_type(&f.ty))
             .filter(|t| !primitives.contains(&t.as_str()))
@@ -692,7 +750,9 @@ pub fn generate_abi(source_path: &Path) -> Result<String, String> {
                 .filter(|type_name| !primitives.contains(&type_name.as_str()))
                 .filter(|type_name| !structs.iter().any(|s| s.name == *type_name))
                 .filter(|type_name| {
-                    !variant_defs.iter().any(|variant| variant.name == *type_name)
+                    !variant_defs
+                        .iter()
+                        .any(|variant| variant.name == *type_name)
                 }),
         );
         for type_name in &referenced {
@@ -737,8 +797,7 @@ pub fn generate_abi(source_path: &Path) -> Result<String, String> {
         action_results,
     };
 
-    serde_json::to_string_pretty(&abi)
-        .map_err(|e| format!("Failed to serialize ABI: {}", e))
+    serde_json::to_string_pretty(&abi).map_err(|e| format!("Failed to serialize ABI: {}", e))
 }
 
 #[cfg(test)]
@@ -780,10 +839,7 @@ mod tests {
                 pub fn do_thing(&self, choice: Choice, r#type: Name) {}
             }
         "#;
-        let path = std::env::temp_dir().join(format!(
-            "wax-phase1-abi-{}.rs",
-            std::process::id()
-        ));
+        let path = std::env::temp_dir().join(format!("wax-phase1-abi-{}.rs", std::process::id()));
         std::fs::write(&path, source).unwrap();
         let generated = generate_abi(&path).unwrap();
         let _ = std::fs::remove_file(path);
@@ -809,6 +865,9 @@ mod tests {
             .iter()
             .find(|value| value["name"] == "Counter")
             .unwrap();
-        assert_eq!(counter["fields"][0], serde_json::json!({"name": "value", "type": "uint64"}));
+        assert_eq!(
+            counter["fields"][0],
+            serde_json::json!({"name": "value", "type": "uint64"})
+        );
     }
 }

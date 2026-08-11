@@ -75,7 +75,7 @@ fn test_sign_and_verify() {
     assert!(packed.signatures[0].starts_with("SIG_K1_"));
 
     // Verify the signature
-    use sha2::{Sha256, Digest};
+    use sha2::{Digest, Sha256};
     let chain_id_bytes = hex::decode(chain_id).unwrap();
     let packed_trx = tx.serialize().unwrap();
 
@@ -164,10 +164,7 @@ fn test_name_encoding() {
 
 #[test]
 fn test_packed_transaction_format() {
-    let packed = PackedTransaction::new(
-        vec!["SIG_K1_fake".to_string()],
-        vec![0xDE, 0xAD],
-    );
+    let packed = PackedTransaction::new(vec!["SIG_K1_fake".to_string()], vec![0xDE, 0xAD]);
     assert_eq!(packed.compression, 0);
     assert_eq!(packed.packed_trx, "dead");
     assert_eq!(packed.signatures.len(), 1);

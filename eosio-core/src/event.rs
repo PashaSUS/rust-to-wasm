@@ -78,8 +78,7 @@ fn emit_event_raw<F: FnOnce(&mut DataStream)>(event_name: Name, pack_fn: F) {
 
     // Data
     let data_bytes = data_ds.as_slice();
-    try_pack_varuint32(&mut ds, data_bytes.len() as u32)
-        .unwrap_or_else(|err| err.abort());
+    try_pack_varuint32(&mut ds, data_bytes.len() as u32).unwrap_or_else(|err| err.abort());
     ds.write_bytes(data_bytes);
 
     let buf = ds.as_slice();

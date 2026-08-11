@@ -88,10 +88,7 @@ impl<T: Pack + Unpack + Clone> Singleton<T> {
 
     /// Write the value (creates or updates). `payer` pays for RAM.
     pub fn set(&self, value: T, payer: Name) {
-        let row = SingletonRow {
-            pk: self.pk,
-            value,
-        };
+        let row = SingletonRow { pk: self.pk, value };
         if self.table.exists(self.pk) {
             self.table.modify(payer, &row);
         } else {

@@ -2,7 +2,6 @@
 ///
 /// All EOSIO data is serialized as little-endian. Vectors are prefixed with a
 /// varuint32 length. Strings are UTF-8 vectors.
-
 use alloc::vec::Vec;
 
 /// Default allocation hint retained for callers that do not know the packed size.
@@ -27,7 +26,10 @@ pub type Result<T> = core::result::Result<T, Error>;
 impl core::fmt::Display for Error {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
-            Self::BufferTooSmall { requested, remaining } => {
+            Self::BufferTooSmall {
+                requested,
+                remaining,
+            } => {
                 f.write_str("read overrun: need ")?;
                 // no format! in no_std, use Debug for numbers
                 write!(f, "{}", requested)?;
@@ -35,7 +37,10 @@ impl core::fmt::Display for Error {
                 write!(f, "{}", remaining)?;
                 f.write_str(" remaining")
             }
-            Self::CapacityExceeded { requested, capacity } => {
+            Self::CapacityExceeded {
+                requested,
+                capacity,
+            } => {
                 f.write_str("write overflow: need ")?;
                 write!(f, "{}", requested)?;
                 f.write_str(" bytes, capacity ")?;
@@ -305,7 +310,9 @@ pub trait Unpack: Sized {
 // Primitive type implementations.
 
 impl Pack for bool {
-    fn pack_size(&self) -> usize { 1 }
+    fn pack_size(&self) -> usize {
+        1
+    }
 
     fn try_pack(&self, ds: &mut DataStream) -> Result<()> {
         ds.try_write_byte(if *self { 1 } else { 0 })
@@ -323,7 +330,9 @@ impl Unpack for bool {
 }
 
 impl Pack for u8 {
-    fn pack_size(&self) -> usize { 1 }
+    fn pack_size(&self) -> usize {
+        1
+    }
 
     fn try_pack(&self, ds: &mut DataStream) -> Result<()> {
         ds.try_write_byte(*self)
@@ -337,7 +346,9 @@ impl Unpack for u8 {
 }
 
 impl Pack for i8 {
-    fn pack_size(&self) -> usize { 1 }
+    fn pack_size(&self) -> usize {
+        1
+    }
 
     fn try_pack(&self, ds: &mut DataStream) -> Result<()> {
         ds.try_write_byte(*self as u8)
@@ -353,7 +364,9 @@ impl Unpack for i8 {
 macro_rules! impl_pack_int {
     ($ty:ty, $size:expr) => {
         impl Pack for $ty {
-            fn pack_size(&self) -> usize { $size }
+            fn pack_size(&self) -> usize {
+                $size
+            }
 
             fn try_pack(&self, ds: &mut DataStream) -> Result<()> {
                 ds.try_write_bytes(&self.to_le_bytes())
@@ -527,15 +540,22 @@ impl Unpack for Bytes {
 macro_rules! impl_pack_u64_newtype {
     ($ty:ty) => {
         impl $crate::serialize::Pack for $ty {
-            fn pack_size(&self) -> usize { 8 }
+            fn pack_size(&self) -> usize {
+                8
+            }
 
-            fn try_pack(&self, ds: &mut $crate::serialize::DataStream) -> $crate::serialize::Result<()> {
+            fn try_pack(
+                &self,
+                ds: &mut $crate::serialize::DataStream,
+            ) -> $crate::serialize::Result<()> {
                 <u64 as $crate::serialize::Pack>::try_pack(&self.0, ds)
             }
         }
 
         impl $crate::serialize::Unpack for $ty {
-            fn try_unpack(ds: &mut $crate::serialize::DataStream) -> $crate::serialize::Result<Self> {
+            fn try_unpack(
+                ds: &mut $crate::serialize::DataStream,
+            ) -> $crate::serialize::Result<Self> {
                 Ok(Self(<u64 as $crate::serialize::Unpack>::try_unpack(ds)?))
             }
         }

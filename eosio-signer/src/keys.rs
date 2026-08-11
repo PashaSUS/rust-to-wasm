@@ -1,8 +1,8 @@
-use sha2::{Sha256, Digest};
-use ripemd::Ripemd160;
 use k256::ecdsa::{SigningKey, VerifyingKey};
 #[allow(unused_imports)]
 use k256::elliptic_curve::sec1::ToEncodedPoint;
+use ripemd::Ripemd160;
+use sha2::{Digest, Sha256};
 
 /// An EOSIO private key (K1 / secp256k1).
 #[derive(Clone)]
@@ -26,9 +26,7 @@ impl PrivateKey {
             .map_err(|e| crate::SignerError::InvalidKey(format!("base58 decode: {}", e)))?;
 
         if decoded.len() < 37 {
-            return Err(crate::SignerError::InvalidKey(
-                "WIF too short".into(),
-            ));
+            return Err(crate::SignerError::InvalidKey("WIF too short".into()));
         }
 
         // Verify checksum (last 4 bytes = first 4 bytes of double-SHA256 of payload)
@@ -47,9 +45,10 @@ impl PrivateKey {
 
         // First byte should be 0x80
         if payload[0] != 0x80 {
-            return Err(crate::SignerError::InvalidKey(
-                format!("unexpected WIF version byte: 0x{:02x}", payload[0]),
-            ));
+            return Err(crate::SignerError::InvalidKey(format!(
+                "unexpected WIF version byte: 0x{:02x}",
+                payload[0]
+            )));
         }
 
         // Key bytes: skip version byte, optionally skip compression flag
@@ -60,9 +59,10 @@ impl PrivateKey {
             // 1 (version) + 32 (key)
             &payload[1..33]
         } else {
-            return Err(crate::SignerError::InvalidKey(
-                format!("unexpected WIF payload length: {}", payload.len()),
-            ));
+            return Err(crate::SignerError::InvalidKey(format!(
+                "unexpected WIF payload length: {}",
+                payload.len()
+            )));
         };
 
         let signing_key = SigningKey::from_bytes(key_bytes.into())
@@ -163,7 +163,9 @@ impl PublicKey {
         let verifying_key = VerifyingKey::from_sec1_bytes(key_data)
             .map_err(|e| crate::SignerError::InvalidKey(format!("invalid public key: {}", e)))?;
 
-        Ok(Self { inner: verifying_key })
+        Ok(Self {
+            inner: verifying_key,
+        })
     }
 
     /// Format as legacy `"EOS..."` string.

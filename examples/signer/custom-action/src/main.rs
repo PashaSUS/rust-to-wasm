@@ -51,10 +51,14 @@ fn find_config() -> Option<String> {
 }
 
 fn load_config(path: &str) -> serde_json::Value {
-    let contents = std::fs::read_to_string(path)
-        .unwrap_or_else(|e| { eprintln!("Failed to read config '{}': {}", path, e); std::process::exit(1); });
-    serde_json::from_str(&contents)
-        .unwrap_or_else(|e| { eprintln!("Failed to parse config '{}': {}", path, e); std::process::exit(1); })
+    let contents = std::fs::read_to_string(path).unwrap_or_else(|e| {
+        eprintln!("Failed to read config '{}': {}", path, e);
+        std::process::exit(1);
+    });
+    serde_json::from_str(&contents).unwrap_or_else(|e| {
+        eprintln!("Failed to parse config '{}': {}", path, e);
+        std::process::exit(1);
+    })
 }
 
 fn main() {
@@ -73,18 +77,41 @@ fn main() {
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
-            "--config" => { i += 1; config_path = Some(args[i].clone()); }
-            "--key" => { i += 1; key_wif = args[i].clone(); }
-            "--contract" => { i += 1; contract = args[i].clone(); }
-            "--action" => { i += 1; action_name = args[i].clone(); }
-            "--actor" => { i += 1; actor = args[i].clone(); }
-            "--permission" => { i += 1; permission = args[i].clone(); }
-            "--data" => { i += 1; data_json = args[i].clone(); }
-            "--url" => { i += 1; url = args[i].clone(); }
+            "--config" => {
+                i += 1;
+                config_path = Some(args[i].clone());
+            }
+            "--key" => {
+                i += 1;
+                key_wif = args[i].clone();
+            }
+            "--contract" => {
+                i += 1;
+                contract = args[i].clone();
+            }
+            "--action" => {
+                i += 1;
+                action_name = args[i].clone();
+            }
+            "--actor" => {
+                i += 1;
+                actor = args[i].clone();
+            }
+            "--permission" => {
+                i += 1;
+                permission = args[i].clone();
+            }
+            "--data" => {
+                i += 1;
+                data_json = args[i].clone();
+            }
+            "--url" => {
+                i += 1;
+                url = args[i].clone();
+            }
             "--abi-file" => {
                 i += 1;
-                let contents = std::fs::read_to_string(&args[i])
-                    .expect("Failed to read ABI file");
+                let contents = std::fs::read_to_string(&args[i]).expect("Failed to read ABI file");
                 abi_json = Some(contents);
             }
             _ => {
@@ -106,20 +133,32 @@ fn main() {
     // Apply config defaults — CLI args take priority
     if let Some(ref cfg) = cfg {
         if url.is_empty() {
-            if let Some(v) = cfg.get("chain_url").and_then(|v| v.as_str()) { url = v.to_string(); }
+            if let Some(v) = cfg.get("chain_url").and_then(|v| v.as_str()) {
+                url = v.to_string();
+            }
         }
         if key_wif.is_empty() {
-            if let Some(v) = cfg.get("private_key").and_then(|v| v.as_str()) { key_wif = v.to_string(); }
+            if let Some(v) = cfg.get("private_key").and_then(|v| v.as_str()) {
+                key_wif = v.to_string();
+            }
         }
         if actor.is_empty() {
-            if let Some(v) = cfg.get("actor").and_then(|v| v.as_str()) { actor = v.to_string(); }
+            if let Some(v) = cfg.get("actor").and_then(|v| v.as_str()) {
+                actor = v.to_string();
+            }
         }
         if permission.is_empty() {
-            if let Some(v) = cfg.get("permission").and_then(|v| v.as_str()) { permission = v.to_string(); }
+            if let Some(v) = cfg.get("permission").and_then(|v| v.as_str()) {
+                permission = v.to_string();
+            }
         }
     }
-    if url.is_empty() { url = "https://testnet.waxsweden.org".to_string(); }
-    if permission.is_empty() { permission = "active".to_string(); }
+    if url.is_empty() {
+        url = "https://testnet.waxsweden.org".to_string();
+    }
+    if permission.is_empty() {
+        permission = "active".to_string();
+    }
 
     if key_wif.is_empty() || contract.is_empty() || action_name.is_empty() || actor.is_empty() {
         print_usage();
@@ -128,7 +167,10 @@ fn main() {
 
     // 1. Import private key
     let private_key = PrivateKey::from_wif(&key_wif).expect("Invalid WIF private key");
-    println!("Public key: {}", private_key.public_key().to_legacy_string());
+    println!(
+        "Public key: {}",
+        private_key.public_key().to_legacy_string()
+    );
 
     // 2. Connect to chain
     let api = ChainApi::new(&url);
@@ -149,7 +191,8 @@ fn main() {
     };
 
     let codec = AbiCodec::from_json(&abi_str).expect("Failed to parse ABI");
-    println!("ABI loaded: {} structs, {} actions, {} tables",
+    println!(
+        "ABI loaded: {} structs, {} actions, {} tables",
         codec.abi().structs.len(),
         codec.abi().actions.len(),
         codec.abi().tables.len()
@@ -162,7 +205,8 @@ fn main() {
         serde_json::from_str(&data_json).expect("Invalid JSON in --data")
     };
 
-    let encoded = codec.encode_action(&action_name, &data_value)
+    let encoded = codec
+        .encode_action(&action_name, &data_value)
         .expect("Failed to encode action data");
     println!("Encoded {} bytes of action data", encoded.len());
 
@@ -189,7 +233,7 @@ fn main() {
 
 fn print_usage() {
     eprintln!(
-r#"custom-action — Build, sign, and push a custom contract action
+        r#"custom-action — Build, sign, and push a custom contract action
 
 USAGE:
     custom-action --contract <account> --action <name> [OPTIONS]
@@ -222,5 +266,6 @@ EXAMPLES:
     custom-action --contract "mycontract" --action "transfer" \
       --abi-file ./mycontract.abi \
       --data '{{"from": "alice", "to": "bob", "quantity": "1.0000 WAX", "memo": ""}}'
-"#);
+"#
+    );
 }

@@ -21,8 +21,7 @@ const SECTION_CODE: u8 = 10;
 /// Patch a WASM binary to remove bulk-memory instructions.
 /// Returns the number of instructions patched, or an error message.
 pub fn patch_bulk_memory(wasm_path: &Path) -> Result<usize, String> {
-    let mut bytes = std::fs::read(wasm_path)
-        .map_err(|e| format!("Failed to read WASM: {}", e))?;
+    let mut bytes = std::fs::read(wasm_path).map_err(|e| format!("Failed to read WASM: {}", e))?;
 
     // Validate magic
     if bytes.len() < 8 || bytes[0..4] != [0x00, 0x61, 0x73, 0x6d] {
@@ -34,7 +33,9 @@ pub fn patch_bulk_memory(wasm_path: &Path) -> Result<usize, String> {
     let memcpy_idx = find_export_func_index(&bytes, "memcpy");
 
     if memset_idx.is_none() && memcpy_idx.is_none() {
-        return Err("No memset/memcpy exports found. Add eosio-contract as a dependency.".to_string());
+        return Err(
+            "No memset/memcpy exports found. Add eosio-contract as a dependency.".to_string(),
+        );
     }
 
     // Step 2: Find the code section and patch bulk memory instructions
@@ -174,8 +175,7 @@ fn read_leb128(bytes: &[u8]) -> (u32, usize) {
 ///
 /// Returns (sign_ext_patched, bulk_memory_patched, datacount_stripped).
 pub fn patch_sign_ext(wasm_path: &Path) -> Result<(usize, usize, bool), String> {
-    let bytes = std::fs::read(wasm_path)
-        .map_err(|e| format!("Failed to read WASM: {}", e))?;
+    let bytes = std::fs::read(wasm_path).map_err(|e| format!("Failed to read WASM: {}", e))?;
     if bytes.len() < 8 || bytes[0..4] != [0x00, 0x61, 0x73, 0x6d] {
         return Err("Not a valid WASM file".to_string());
     }
@@ -198,11 +198,18 @@ pub fn patch_sign_ext(wasm_path: &Path) -> Result<(usize, usize, bool), String> 
         let (section_size, leb_len) = read_leb128(&bytes[pos..]);
         pos += leb_len;
         let section_end = pos + section_size as usize;
-        if section_end > bytes.len() { break; }
+        if section_end > bytes.len() {
+            break;
+        }
 
         if section_id == SECTION_CODE {
             let mut new_section = Vec::new();
-            let (se, bm) = rewrite_code_section(&bytes[pos..section_end], &mut new_section, memset_idx, memcpy_idx)?;
+            let (se, bm) = rewrite_code_section(
+                &bytes[pos..section_end],
+                &mut new_section,
+                memset_idx,
+                memcpy_idx,
+            )?;
             sign_ext_patched += se;
             bulk_patched += bm;
             output.push(section_id);
@@ -227,7 +234,12 @@ pub fn patch_sign_ext(wasm_path: &Path) -> Result<(usize, usize, bool), String> 
     Ok((sign_ext_patched, bulk_patched, datacount_stripped))
 }
 
-fn rewrite_code_section(data: &[u8], out: &mut Vec<u8>, memset_idx: Option<u32>, memcpy_idx: Option<u32>) -> Result<(usize, usize), String> {
+fn rewrite_code_section(
+    data: &[u8],
+    out: &mut Vec<u8>,
+    memset_idx: Option<u32>,
+    memcpy_idx: Option<u32>,
+) -> Result<(usize, usize), String> {
     let mut pos = 0;
     let (func_count, cl) = read_leb128(&data[pos..]);
     pos += cl;
@@ -236,13 +248,16 @@ fn rewrite_code_section(data: &[u8], out: &mut Vec<u8>, memset_idx: Option<u32>,
     let mut total_se = 0;
     let mut total_bm = 0;
     for _ in 0..func_count {
-        if pos >= data.len() { break; }
+        if pos >= data.len() {
+            break;
+        }
         let (body_size, cl) = read_leb128(&data[pos..]);
         pos += cl;
         let body_end = (pos + body_size as usize).min(data.len());
 
         let mut new_body = Vec::new();
-        let (se, bm) = rewrite_func_body(&data[pos..body_end], &mut new_body, memset_idx, memcpy_idx);
+        let (se, bm) =
+            rewrite_func_body(&data[pos..body_end], &mut new_body, memset_idx, memcpy_idx);
         total_se += se;
         total_bm += bm;
         encode_leb128(out, new_body.len() as u32);
@@ -252,7 +267,12 @@ fn rewrite_code_section(data: &[u8], out: &mut Vec<u8>, memset_idx: Option<u32>,
     Ok((total_se, total_bm))
 }
 
-fn rewrite_func_body(data: &[u8], out: &mut Vec<u8>, memset_idx: Option<u32>, memcpy_idx: Option<u32>) -> (usize, usize) {
+fn rewrite_func_body(
+    data: &[u8],
+    out: &mut Vec<u8>,
+    memset_idx: Option<u32>,
+    memcpy_idx: Option<u32>,
+) -> (usize, usize) {
     let mut pos = 0;
     let mut sign_ext = 0;
     let mut bulk_mem = 0;
@@ -262,7 +282,10 @@ fn rewrite_func_body(data: &[u8], out: &mut Vec<u8>, memset_idx: Option<u32>, me
     copy_leb(data, &mut pos, out);
     for _ in 0..local_count {
         copy_leb(data, &mut pos, out); // count
-        if pos < data.len() { out.push(data[pos]); pos += 1; } // valtype
+        if pos < data.len() {
+            out.push(data[pos]);
+            pos += 1;
+        } // valtype
     }
 
     // Walk instructions with boundary-aware parsing
@@ -272,11 +295,26 @@ fn rewrite_func_body(data: &[u8], out: &mut Vec<u8>, memset_idx: Option<u32>, me
         match op {
             // Sign-ext -> MVP shl/shr_s replacements
             //                    const N   shl   const N   shr_s
-            0xC0 => { out.extend_from_slice(&[0x41, 24, 0x74, 0x41, 24, 0x75]); sign_ext += 1; }
-            0xC1 => { out.extend_from_slice(&[0x41, 16, 0x74, 0x41, 16, 0x75]); sign_ext += 1; }
-            0xC2 => { out.extend_from_slice(&[0x42, 56, 0x86, 0x42, 56, 0x87]); sign_ext += 1; }
-            0xC3 => { out.extend_from_slice(&[0x42, 48, 0x86, 0x42, 48, 0x87]); sign_ext += 1; }
-            0xC4 => { out.extend_from_slice(&[0x42, 32, 0x86, 0x42, 32, 0x87]); sign_ext += 1; }
+            0xC0 => {
+                out.extend_from_slice(&[0x41, 24, 0x74, 0x41, 24, 0x75]);
+                sign_ext += 1;
+            }
+            0xC1 => {
+                out.extend_from_slice(&[0x41, 16, 0x74, 0x41, 16, 0x75]);
+                sign_ext += 1;
+            }
+            0xC2 => {
+                out.extend_from_slice(&[0x42, 56, 0x86, 0x42, 56, 0x87]);
+                sign_ext += 1;
+            }
+            0xC3 => {
+                out.extend_from_slice(&[0x42, 48, 0x86, 0x42, 48, 0x87]);
+                sign_ext += 1;
+            }
+            0xC4 => {
+                out.extend_from_slice(&[0x42, 32, 0x86, 0x42, 32, 0x87]);
+                sign_ext += 1;
+            }
             // 0xFC prefix: check for bulk-memory instructions
             0xFC => {
                 let (sub, sub_len) = read_leb128(&data[pos..]);
@@ -321,7 +359,8 @@ fn copy_instr_imm(data: &[u8], pos: &mut usize, op: u8, out: &mut Vec<u8>) {
             if *pos < data.len() {
                 let b = data[*pos];
                 if b == 0x40 || (0x7C..=0x7F).contains(&b) {
-                    out.push(b); *pos += 1;
+                    out.push(b);
+                    *pos += 1;
                 } else {
                     copy_leb(data, pos, out); // s33 type index
                 }
@@ -330,17 +369,25 @@ fn copy_instr_imm(data: &[u8], pos: &mut usize, op: u8, out: &mut Vec<u8>) {
         // Single LEB128
         0x0C | 0x0D | 0x10 | 0x20..=0x24 | 0x41 | 0x42 => copy_leb(data, pos, out),
         // Two LEB128s (memory load/store: align + offset)
-        0x28..=0x3E => { copy_leb(data, pos, out); copy_leb(data, pos, out); }
+        0x28..=0x3E => {
+            copy_leb(data, pos, out);
+            copy_leb(data, pos, out);
+        }
         // Single fixed byte (memory.size / memory.grow reserved byte)
-        0x3F | 0x40 => { if *pos < data.len() { out.push(data[*pos]); *pos += 1; } }
+        0x3F | 0x40 => {
+            if *pos < data.len() {
+                out.push(data[*pos]);
+                *pos += 1;
+            }
+        }
         // call_indirect: typeidx (LEB128) + tableidx (LEB128)
         // eos-vm requires tableidx to be exactly 0x00 (single byte).
         // LLVM may emit padded LEB128 (e.g. 0x80 0x80 0x80 0x80 0x00).
         // We consume the full LEB128 but always emit a single 0x00.
         0x11 => {
-            copy_leb(data, pos, out);    // typeidx — copy as-is
-            skip_leb_only(data, pos);    // tableidx — consume but discard
-            out.push(0x00);              // always emit single 0x00
+            copy_leb(data, pos, out); // typeidx — copy as-is
+            skip_leb_only(data, pos); // tableidx — consume but discard
+            out.push(0x00); // always emit single 0x00
         }
         // f32.const / f64.const
         0x43 => copy_n(data, pos, out, 4),
@@ -349,7 +396,9 @@ fn copy_instr_imm(data: &[u8], pos: &mut usize, op: u8, out: &mut Vec<u8>) {
         0x0E => {
             let (count, _) = read_leb128(&data[*pos..]);
             copy_leb(data, pos, out);
-            for _ in 0..=count { copy_leb(data, pos, out); }
+            for _ in 0..=count {
+                copy_leb(data, pos, out);
+            }
         }
         // 0xFC prefix: sub-opcode + its immediates
         0xFC => {
@@ -357,11 +406,17 @@ fn copy_instr_imm(data: &[u8], pos: &mut usize, op: u8, out: &mut Vec<u8>) {
             copy_leb(data, pos, out);
             match sub {
                 0x00..=0x07 => {} // saturating truncation — no extra immediates
-                0x08 => { copy_leb(data, pos, out); copy_n(data, pos, out, 1); } // memory.init
+                0x08 => {
+                    copy_leb(data, pos, out);
+                    copy_n(data, pos, out, 1);
+                } // memory.init
                 0x09 | 0x0D => copy_leb(data, pos, out), // data.drop / elem.drop
                 0x0A => copy_n(data, pos, out, 2), // memory.copy: 0x00 0x00
                 0x0B => copy_n(data, pos, out, 1), // memory.fill: 0x00
-                0x0C | 0x0E => { copy_leb(data, pos, out); copy_leb(data, pos, out); }
+                0x0C | 0x0E => {
+                    copy_leb(data, pos, out);
+                    copy_leb(data, pos, out);
+                }
                 _ => {}
             }
         }
@@ -376,7 +431,9 @@ fn copy_leb(data: &[u8], pos: &mut usize, out: &mut Vec<u8>) {
         let b = data[*pos];
         out.push(b);
         *pos += 1;
-        if b & 0x80 == 0 { return; }
+        if b & 0x80 == 0 {
+            return;
+        }
     }
 }
 
@@ -390,7 +447,9 @@ fn skip_leb_only(data: &[u8], pos: &mut usize) {
     while *pos < data.len() {
         let b = data[*pos];
         *pos += 1;
-        if b & 0x80 == 0 { return; }
+        if b & 0x80 == 0 {
+            return;
+        }
     }
 }
 
@@ -398,9 +457,13 @@ fn encode_leb128(out: &mut Vec<u8>, mut value: u32) {
     loop {
         let mut byte = (value & 0x7f) as u8;
         value >>= 7;
-        if value != 0 { byte |= 0x80; }
+        if value != 0 {
+            byte |= 0x80;
+        }
         out.push(byte);
-        if value == 0 { break; }
+        if value == 0 {
+            break;
+        }
     }
 }
 
@@ -419,8 +482,7 @@ const SECTION_GLOBAL: u8 = 6;
 ///
 /// Returns the number of exports stripped, or an error.
 pub fn patch_mutable_global_exports(wasm_path: &Path) -> Result<usize, String> {
-    let bytes = std::fs::read(wasm_path)
-        .map_err(|e| format!("Failed to read WASM: {}", e))?;
+    let bytes = std::fs::read(wasm_path).map_err(|e| format!("Failed to read WASM: {}", e))?;
     if bytes.len() < 8 || bytes[0..4] != [0x00, 0x61, 0x73, 0x6d] {
         return Err("Not a valid WASM file".to_string());
     }
@@ -432,28 +494,56 @@ pub fn patch_mutable_global_exports(wasm_path: &Path) -> Result<usize, String> {
     // Parse import section for imported globals
     if let Some((start, end)) = find_section(&bytes, SECTION_IMPORT) {
         let mut p = start;
-        let (count, cl) = read_leb128(&bytes[p..]); p += cl;
+        let (count, cl) = read_leb128(&bytes[p..]);
+        p += cl;
         for _ in 0..count {
-            if p >= end { break; }
-            let (mod_len, cl) = read_leb128(&bytes[p..]); p += cl; p += mod_len as usize;
-            let (fld_len, cl) = read_leb128(&bytes[p..]); p += cl; p += fld_len as usize;
-            if p >= end { break; }
-            let kind = bytes[p]; p += 1;
+            if p >= end {
+                break;
+            }
+            let (mod_len, cl) = read_leb128(&bytes[p..]);
+            p += cl;
+            p += mod_len as usize;
+            let (fld_len, cl) = read_leb128(&bytes[p..]);
+            p += cl;
+            p += fld_len as usize;
+            if p >= end {
+                break;
+            }
+            let kind = bytes[p];
+            p += 1;
             match kind {
-                0x00 => { let (_, cl) = read_leb128(&bytes[p..]); p += cl; } // func
-                0x01 => { // table
-                    p += 1; let flags = bytes[p]; p += 1;
-                    let (_, cl) = read_leb128(&bytes[p..]); p += cl;
-                    if flags & 1 != 0 { let (_, cl) = read_leb128(&bytes[p..]); p += cl; }
+                0x00 => {
+                    let (_, cl) = read_leb128(&bytes[p..]);
+                    p += cl;
+                } // func
+                0x01 => {
+                    // table
+                    p += 1;
+                    let flags = bytes[p];
+                    p += 1;
+                    let (_, cl) = read_leb128(&bytes[p..]);
+                    p += cl;
+                    if flags & 1 != 0 {
+                        let (_, cl) = read_leb128(&bytes[p..]);
+                        p += cl;
+                    }
                 }
-                0x02 => { // memory
-                    let flags = bytes[p]; p += 1;
-                    let (_, cl) = read_leb128(&bytes[p..]); p += cl;
-                    if flags & 1 != 0 { let (_, cl) = read_leb128(&bytes[p..]); p += cl; }
+                0x02 => {
+                    // memory
+                    let flags = bytes[p];
+                    p += 1;
+                    let (_, cl) = read_leb128(&bytes[p..]);
+                    p += cl;
+                    if flags & 1 != 0 {
+                        let (_, cl) = read_leb128(&bytes[p..]);
+                        p += cl;
+                    }
                 }
-                0x03 => { // global: valtype + mutability
+                0x03 => {
+                    // global: valtype + mutability
                     p += 1; // valtype
-                    let m = bytes[p]; p += 1;
+                    let m = bytes[p];
+                    p += 1;
                     global_mutability.push(m == 1);
                 }
                 _ => break,
@@ -464,15 +554,23 @@ pub fn patch_mutable_global_exports(wasm_path: &Path) -> Result<usize, String> {
     // Parse global section for defined globals
     if let Some((start, end)) = find_section(&bytes, SECTION_GLOBAL) {
         let mut p = start;
-        let (count, cl) = read_leb128(&bytes[p..]); p += cl;
+        let (count, cl) = read_leb128(&bytes[p..]);
+        p += cl;
         for _ in 0..count {
-            if p >= end { break; }
+            if p >= end {
+                break;
+            }
             p += 1; // valtype
-            let m = bytes[p]; p += 1; // mutability
+            let m = bytes[p];
+            p += 1; // mutability
             global_mutability.push(m == 1);
             // Skip init expr (ends with 0x0B)
-            while p < end && bytes[p] != 0x0B { p += 1; }
-            if p < end { p += 1; } // skip 0x0B
+            while p < end && bytes[p] != 0x0B {
+                p += 1;
+            }
+            if p < end {
+                p += 1;
+            } // skip 0x0B
         }
     }
 
@@ -484,22 +582,37 @@ pub fn patch_mutable_global_exports(wasm_path: &Path) -> Result<usize, String> {
     let (export_section_header_pos, export_data_start, export_data_end) = export_bounds.unwrap();
 
     let mut p = export_data_start;
-    let (export_count, cl) = read_leb128(&bytes[p..]); p += cl;
+    let (export_count, cl) = read_leb128(&bytes[p..]);
+    p += cl;
 
     // Collect all exports, filtering out mutable global exports
-    struct ExportEntry { name: Vec<u8>, kind: u8, index: u32 }
+    struct ExportEntry {
+        name: Vec<u8>,
+        kind: u8,
+        index: u32,
+    }
     let mut kept: Vec<ExportEntry> = Vec::new();
     let mut stripped = 0usize;
 
     for _ in 0..export_count {
-        if p >= export_data_end { break; }
-        let (name_len, cl) = read_leb128(&bytes[p..]); p += cl;
-        let name = bytes[p..p + name_len as usize].to_vec(); p += name_len as usize;
-        let kind = bytes[p]; p += 1;
-        let (index, cl) = read_leb128(&bytes[p..]); p += cl;
+        if p >= export_data_end {
+            break;
+        }
+        let (name_len, cl) = read_leb128(&bytes[p..]);
+        p += cl;
+        let name = bytes[p..p + name_len as usize].to_vec();
+        p += name_len as usize;
+        let kind = bytes[p];
+        p += 1;
+        let (index, cl) = read_leb128(&bytes[p..]);
+        p += cl;
 
-        if kind == 0x03 { // global export
-            let is_mutable = global_mutability.get(index as usize).copied().unwrap_or(false);
+        if kind == 0x03 {
+            // global export
+            let is_mutable = global_mutability
+                .get(index as usize)
+                .copied()
+                .unwrap_or(false);
             if is_mutable {
                 stripped += 1;
                 continue; // drop this export
@@ -538,11 +651,15 @@ pub fn patch_mutable_global_exports(wasm_path: &Path) -> Result<usize, String> {
 fn find_section(bytes: &[u8], target_id: u8) -> Option<(usize, usize)> {
     let mut pos = 8;
     while pos < bytes.len() {
-        let id = bytes[pos]; pos += 1;
-        let (size, cl) = read_leb128(&bytes[pos..]); pos += cl;
+        let id = bytes[pos];
+        pos += 1;
+        let (size, cl) = read_leb128(&bytes[pos..]);
+        pos += cl;
         let data_start = pos;
         let data_end = pos + size as usize;
-        if id == target_id { return Some((data_start, data_end)); }
+        if id == target_id {
+            return Some((data_start, data_end));
+        }
         pos = data_end;
     }
     None
@@ -554,11 +671,15 @@ fn find_section_raw(bytes: &[u8], target_id: u8) -> Option<(usize, usize, usize)
     let mut pos = 8;
     while pos < bytes.len() {
         let header_pos = pos;
-        let id = bytes[pos]; pos += 1;
-        let (size, cl) = read_leb128(&bytes[pos..]); pos += cl;
+        let id = bytes[pos];
+        pos += 1;
+        let (size, cl) = read_leb128(&bytes[pos..]);
+        pos += cl;
         let data_start = pos;
         let data_end = pos + size as usize;
-        if id == target_id { return Some((header_pos, data_start, data_end)); }
+        if id == target_id {
+            return Some((header_pos, data_start, data_end));
+        }
         pos = data_end;
     }
     None
@@ -578,8 +699,7 @@ const SECTION_CUSTOM: u8 = 0;
 ///
 /// Returns the number of custom sections stripped, or an error.
 pub fn strip_custom_sections(wasm_path: &Path) -> Result<usize, String> {
-    let bytes = std::fs::read(wasm_path)
-        .map_err(|e| format!("Failed to read WASM: {}", e))?;
+    let bytes = std::fs::read(wasm_path).map_err(|e| format!("Failed to read WASM: {}", e))?;
     if bytes.len() < 8 || bytes[0..4] != [0x00, 0x61, 0x73, 0x6d] {
         return Err("Not a valid WASM file".to_string());
     }
@@ -597,7 +717,9 @@ pub fn strip_custom_sections(wasm_path: &Path) -> Result<usize, String> {
         let (section_size, leb_len) = read_leb128(&bytes[pos..]);
         pos += leb_len;
         let section_end = pos + section_size as usize;
-        if section_end > bytes.len() { break; }
+        if section_end > bytes.len() {
+            break;
+        }
 
         if section_id == SECTION_CUSTOM {
             stripped += 1;

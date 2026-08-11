@@ -20,9 +20,7 @@ impl Asset {
 
     /// Check that an asset is valid (positive precision, valid symbol, in-range amount).
     pub fn is_valid(&self) -> bool {
-        self.symbol.is_valid()
-            && self.amount >= Self::MIN_AMOUNT
-            && self.amount <= Self::MAX_AMOUNT
+        self.symbol.is_valid() && self.amount >= Self::MIN_AMOUNT && self.amount <= Self::MAX_AMOUNT
     }
 
     pub fn is_zero(&self) -> bool {
@@ -95,7 +93,14 @@ impl core::fmt::Display for Asset {
             if self.amount < 0 && whole == 0 {
                 f.write_str("-")?;
             }
-            write!(f, "{}.{:0>width$} {}", whole, frac, self.symbol.code().as_str(), width = precision as usize)
+            write!(
+                f,
+                "{}.{:0>width$} {}",
+                whole,
+                frac,
+                self.symbol.code().as_str(),
+                width = precision as usize
+            )
         }
     }
 }

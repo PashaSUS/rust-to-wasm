@@ -109,8 +109,9 @@ impl Action {
         if let Some(ref bytes) = self.data_bytes {
             Ok(bytes.clone())
         } else if !self.data.is_empty() {
-            hex::decode(&self.data)
-                .map_err(|e| crate::SignerError::SerializationError(format!("invalid action data hex: {}", e)))
+            hex::decode(&self.data).map_err(|e| {
+                crate::SignerError::SerializationError(format!("invalid action data hex: {}", e))
+            })
         } else {
             Ok(Vec::new())
         }
@@ -247,17 +248,14 @@ impl Transaction {
         let id_bytes = hex::decode(block_id).unwrap_or_default();
         if id_bytes.len() >= 8 {
             // ref_block_num = block_num & 0xFFFF (bytes 0..4 big-endian, lower 16 bits)
-            let block_num = u32::from_be_bytes([id_bytes[0], id_bytes[1], id_bytes[2], id_bytes[3]]);
+            let block_num =
+                u32::from_be_bytes([id_bytes[0], id_bytes[1], id_bytes[2], id_bytes[3]]);
             self.header.ref_block_num = (block_num & 0xFFFF) as u16;
 
             // ref_block_prefix = bytes 8..12 of block ID as little-endian u32
             if id_bytes.len() >= 12 {
-                self.header.ref_block_prefix = u32::from_le_bytes([
-                    id_bytes[8],
-                    id_bytes[9],
-                    id_bytes[10],
-                    id_bytes[11],
-                ]);
+                self.header.ref_block_prefix =
+                    u32::from_le_bytes([id_bytes[8], id_bytes[9], id_bytes[10], id_bytes[11]]);
             }
         }
 
