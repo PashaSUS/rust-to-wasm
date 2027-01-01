@@ -907,11 +907,7 @@ fn validate_data_bounds(wasm_path: impl AsRef<Path>) -> Result<(), String> {
 }
 
 fn which(cmd: &str) -> bool {
-    Command::new("where")
-        .arg(cmd)
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
+    Command::new(cmd).arg("--version").output().is_ok()
 }
 
 /// Locate a crate's directory using `cargo metadata`.

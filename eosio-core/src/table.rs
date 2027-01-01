@@ -880,7 +880,9 @@ impl<T: TableRow> PrimaryTable<T> {
     pub fn available_primary_key(&self) -> u64 {
         let end_itr =
             unsafe { crate::intrinsics::db_end_i64(self.code.0, self.scope.0, self.table.0) };
-        if end_itr < 0 {
+        // -1 means the table does not exist. An existing table has an end
+        // iterator of -2 or lower, so `< 0` would always restart at key 0.
+        if end_itr == -1 {
             return 0;
         }
         let mut primary: u64 = 0;
