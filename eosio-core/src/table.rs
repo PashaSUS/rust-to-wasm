@@ -13,6 +13,23 @@ pub const fn secondary_table_name(primary_table: Name, index_num: usize) -> u64 
     (primary_table.0 & 0xffff_ffff_ffff_fff0) | ((index_num as u64) & 0x0f)
 }
 
+/// CDT stores a 256-bit key as two big-endian 128-bit words. Using the same
+/// layout keeps the sort order and RPC lookups identical to C++ contracts.
+fn checksum_to_words(value: &crate::Checksum256) -> [u128; 2] {
+    let mut words = [0u128; 2];
+    for (index, byte) in value.0.iter().enumerate() {
+        words[index / 16] = (words[index / 16] << 8) | *byte as u128;
+    }
+    words
+}
+
+fn words_to_checksum(words: &[u128; 2]) -> crate::Checksum256 {
+    let mut bytes = [0u8; 32];
+    bytes[..16].copy_from_slice(&words[0].to_be_bytes());
+    bytes[16..].copy_from_slice(&words[1].to_be_bytes());
+    crate::Checksum256(bytes)
+}
+
 /// Trait that table row types must implement.
 pub trait TableRow: Pack + Unpack {
     /// Return the primary key for this row.
@@ -180,7 +197,7 @@ impl SecondaryIndex {
                         self.table,
                         payer.0,
                         primary_key,
-                        c.0.as_ptr() as *const u128,
+                        checksum_to_words(c).as_ptr(),
                         2,
                     );
                 }
@@ -191,7 +208,8 @@ impl SecondaryIndex {
         }
     }
 
-    /// Update the secondary index value for a row.
+    /// Update the secondary index value for a row. Like CDT, an unchanged key is
+    /// left alone, which saves CPU and keeps its RAM payer.
     pub fn update(&self, payer: Name, primary_key: u64, value: &SecondaryValue) {
         unsafe {
             match (self.kind, value) {
@@ -204,7 +222,7 @@ impl SecondaryIndex {
                         &mut current,
                         primary_key,
                     );
-                    if itr >= 0 {
+                    if itr >= 0 && current != *v {
                         crate::intrinsics::db_idx64_update(itr, payer.0, v);
                     }
                 }
@@ -217,7 +235,7 @@ impl SecondaryIndex {
                         &mut current,
                         primary_key,
                     );
-                    if itr >= 0 {
+                    if itr >= 0 && current != *v {
                         crate::intrinsics::db_idx128_update(itr, payer.0, v);
                     }
                 }
@@ -230,7 +248,7 @@ impl SecondaryIndex {
                         &mut current,
                         primary_key,
                     );
-                    if itr >= 0 {
+                    if itr >= 0 && current.to_bits() != v.to_bits() {
                         crate::intrinsics::db_idx_double_update(itr, payer.0, v);
                     }
                 }
@@ -243,11 +261,12 @@ impl SecondaryIndex {
                         &mut current,
                         primary_key,
                     );
-                    if itr >= 0 {
+                    if itr >= 0 && current != *v {
                         crate::intrinsics::db_idx_long_double_update(itr, payer.0, v);
                     }
                 }
                 (SecondaryKind::Idx256, SecondaryValue::Checksum256(c)) => {
+                    let words = checksum_to_words(c);
                     let mut current = [0u128; 2];
                     let itr = crate::intrinsics::db_idx256_find_primary(
                         self.code.0,
@@ -257,13 +276,8 @@ impl SecondaryIndex {
                         2,
                         primary_key,
                     );
-                    if itr >= 0 {
-                        crate::intrinsics::db_idx256_update(
-                            itr,
-                            payer.0,
-                            c.0.as_ptr() as *const u128,
-                            2,
-                        );
+                    if itr >= 0 && current != words {
+                        crate::intrinsics::db_idx256_update(itr, payer.0, words.as_ptr(), 2);
                     }
                 }
                 _ => {
@@ -393,7 +407,7 @@ impl SecondaryIndex {
                         self.code.0,
                         self.scope.0,
                         self.table,
-                        c.0.as_ptr() as *const u128,
+                        checksum_to_words(c).as_ptr(),
                         2,
                         &mut primary,
                     )
@@ -451,14 +465,17 @@ impl SecondaryIndex {
                     )
                 }
                 (SecondaryKind::Idx256, SecondaryValue::Checksum256(c)) => {
-                    crate::intrinsics::db_idx256_lowerbound(
+                    let mut words = checksum_to_words(c);
+                    let itr = crate::intrinsics::db_idx256_lowerbound(
                         self.code.0,
                         self.scope.0,
                         self.table,
-                        c.0.as_mut_ptr() as *mut u128,
+                        words.as_mut_ptr(),
                         2,
                         &mut primary,
-                    )
+                    );
+                    *c = words_to_checksum(&words);
+                    itr
                 }
                 _ => -1,
             }
@@ -512,14 +529,17 @@ impl SecondaryIndex {
                     )
                 }
                 (SecondaryKind::Idx256, SecondaryValue::Checksum256(c)) => {
-                    crate::intrinsics::db_idx256_upperbound(
+                    let mut words = checksum_to_words(c);
+                    let itr = crate::intrinsics::db_idx256_upperbound(
                         self.code.0,
                         self.scope.0,
                         self.table,
-                        c.0.as_mut_ptr() as *mut u128,
+                        words.as_mut_ptr(),
                         2,
                         &mut primary,
-                    )
+                    );
+                    *c = words_to_checksum(&words);
+                    itr
                 }
                 _ => -1,
             }
@@ -638,14 +658,17 @@ impl SecondaryIndex {
                     )
                 }
                 (SecondaryKind::Idx256, SecondaryValue::Checksum256(c)) => {
-                    crate::intrinsics::db_idx256_lowerbound(
+                    let mut words = checksum_to_words(c);
+                    let itr = crate::intrinsics::db_idx256_lowerbound(
                         self.code.0,
                         self.scope.0,
                         self.table,
-                        c.0.as_mut_ptr() as *mut u128,
+                        words.as_mut_ptr(),
                         2,
                         &mut primary,
-                    )
+                    );
+                    *c = words_to_checksum(&words);
+                    itr
                 }
                 _ => -1,
             }
@@ -797,44 +820,10 @@ impl<T: TableRow> PrimaryTable<T> {
         }
     }
 
-    /// Erase a row and all its secondary indexes.
+    /// Erase a row and all its secondary indexes. Does nothing if it is missing.
     pub fn erase(&self, primary: u64) {
-        let itr = unsafe {
-            crate::intrinsics::db_find_i64(self.code.0, self.scope.0, self.table.0, primary)
-        };
-        if itr >= 0 {
-            // Remove secondary indexes first. Without the row data we can't
-            // know which kind each index uses, so try all five — only the
-            // matching one will actually remove anything.
-            let n = T::num_secondary_indexes();
-            for i in 0..n {
-                SecondaryIndex::new(self.code, self.scope, self.table, i, SecondaryKind::Idx64)
-                    .remove(primary);
-                SecondaryIndex::new(self.code, self.scope, self.table, i, SecondaryKind::Idx128)
-                    .remove(primary);
-                SecondaryIndex::new(
-                    self.code,
-                    self.scope,
-                    self.table,
-                    i,
-                    SecondaryKind::IdxDouble,
-                )
-                .remove(primary);
-                SecondaryIndex::new(
-                    self.code,
-                    self.scope,
-                    self.table,
-                    i,
-                    SecondaryKind::IdxLongDouble,
-                )
-                .remove(primary);
-                SecondaryIndex::new(self.code, self.scope, self.table, i, SecondaryKind::Idx256)
-                    .remove(primary);
-            }
-
-            unsafe {
-                crate::intrinsics::db_remove_i64(itr);
-            }
+        if let Some(row) = self.find(primary) {
+            self.erase_row(&row);
         }
     }
 
@@ -891,7 +880,9 @@ impl<T: TableRow> PrimaryTable<T> {
     pub fn available_primary_key(&self) -> u64 {
         let end_itr =
             unsafe { crate::intrinsics::db_end_i64(self.code.0, self.scope.0, self.table.0) };
-        if end_itr < 0 {
+        // -1 means the table does not exist. An existing table has an end
+        // iterator of -2 or lower, so `< 0` would always restart at key 0.
+        if end_itr == -1 {
             return 0;
         }
         let mut primary: u64 = 0;
@@ -1131,6 +1122,18 @@ pub fn raw_clear_table(code: Name, scope: Name, table: Name) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checksum_keys_use_cdt_big_endian_words() {
+        let mut bytes = [0u8; 32];
+        for (index, byte) in bytes.iter_mut().enumerate() {
+            *byte = index as u8;
+        }
+        let words = checksum_to_words(&crate::Checksum256(bytes));
+        assert_eq!(words[0], 0x000102030405060708090a0b0c0d0e0f);
+        assert_eq!(words[1], 0x101112131415161718191a1b1c1d1e1f);
+        assert!(words_to_checksum(&words).0 == bytes);
+    }
 
     #[test]
     fn secondary_table_names_match_cdt_low_nibble_layout() {

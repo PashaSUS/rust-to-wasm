@@ -96,9 +96,8 @@ them portable to a node that does not expose the corresponding host function.
    return values, and errors.
 5. Build with `wax build` and require `wax inspect` to report MVP compliance.
 
-The checked-in fixture at `examples/migration/legacy-token` and its generated
-Rust skeleton at `examples/migration/generated-legacy-token` demonstrate the
-workflow without pretending the action bodies have already been migrated.
+The test in `eosio-cli/src/migrate/mod.rs` runs the workflow on a small C++
+contract without pretending the action bodies have already been migrated.
 
 Framework 2.3 automates checklist item 1 and the binary portion of item 4 with
 `wax parity`; see [`PHASE3_PARITY.md`](PHASE3_PARITY.md). Live behavioral and

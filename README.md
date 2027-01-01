@@ -22,8 +22,6 @@ rust-to-wasm/
 │   ├── example-token/   # Full eosio.token-style contract
 │   ├── example-hello/   # Minimal hello-world with table storage
 │   └── example-nft/     # Simple NFT contract (collections, mint, transfer, burn)
-├── build.ps1            # Windows build script
-├── build.sh             # Linux/macOS build script
 └── README.md
 ```
 
@@ -81,19 +79,17 @@ the C++ contract for an independent serialization golden.
 ### 1. Build the example token contract
 
 ```powershell
-# Windows
-.\build.ps1 example-token
-
-# Linux / macOS
-./build.sh example-token
+wax build example-token
 ```
 
-Output: `target/wasm32v1-none/release/example_token.wasm`
+Output: `example_token.wasm` and `example_token.abi` in the current directory.
+Always build with `wax build`: a plain `cargo build` skips the step that removes
+WASM instructions the chain rejects.
 
 ### 2. Deploy to WAX / EOSIO
 
 ```bash
-cleos set contract myaccount ./target/wasm32v1-none/release/ example_token.wasm example_token.abi
+cleos set contract myaccount . example_token.wasm example_token.abi
 ```
 
 ## Writing Your Own Contract
@@ -186,7 +182,7 @@ impl HelloContract {
 ### 3. Build
 
 ```powershell
-.\build.ps1 my-contract
+wax build my-contract
 ```
 
 ## API Reference

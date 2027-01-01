@@ -1,4 +1,7 @@
 /target
+# `wax build` copies its output to the current directory
+/*.wasm
+/*.abi
 **/*.rs.bk
 Cargo.lock
 *.wasm.bak

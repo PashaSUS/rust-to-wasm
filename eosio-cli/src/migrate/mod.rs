@@ -261,7 +261,38 @@ mod tests {
 
     #[test]
     fn representative_cdt_contract_has_a_parseable_rust_skeleton() {
-        let cpp = include_str!("../../../examples/migration/legacy-token/legacy-token.hpp");
+        let cpp = r#"
+            CONTRACT legacytoken : public contract {
+            public:
+                struct config_payload {
+                    name manager;
+                    std::vector<uint64_t> quotas;
+                };
+
+                ACTION create(name issuer, asset maximum_supply);
+                ACTION transfer(name from, name to, asset quantity, std::string memo);
+                ACTION setconfig(uint64_t id, std::optional<name> manager,
+                                 eosio::binary_extension<std::vector<uint8_t>> metadata);
+                ACTION configure(config_payload payload);
+
+                [[eosio::on_notify("eosio.token::transfer")]]
+                void ontransfer(name from, name to, asset quantity, std::string memo);
+
+                TABLE account {
+                    uint64_t id;
+                    name owner;
+                    checksum256 digest;
+                    uint64_t primary_key() const { return id; }
+                    uint64_t by_owner() const { return owner.value; }
+                    checksum256 by_digest() const { return digest; }
+                };
+                using accounts = eosio::multi_index<"accounts"_n, account,
+                    indexed_by<"byowner"_n,
+                               const_mem_fun<account, uint64_t, &account::by_owner>>,
+                    indexed_by<"bydigest"_n,
+                               const_mem_fun<account, checksum256, &account::by_digest>>>;
+            };
+        "#;
         let model = parser::parse_contract(cpp, "legacy-token");
         assert_eq!(model.name, "legacytoken");
         assert_eq!(model.actions.len(), 5);

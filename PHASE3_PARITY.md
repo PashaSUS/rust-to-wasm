@@ -104,18 +104,7 @@ test harness or a local node trace. Keep success cases, boundary values,
 missing/trailing extensions, every variant alternative, and representative
 failures in source control.
 
-## Checked migration fixture
-
-The repository contains a reference ABI and five cases covering names, assets,
-strings, optionals, binary extensions, nested structs, vectors, checksums, and
-table rows:
-
-```powershell
-cargo run --offline -q -p eosio-cli -- parity `
-  examples/migration/parity/legacy-token.wax-cdt.abi `
-  examples/migration/generated-legacy-token/legacytoken_migration.abi `
-  --fixtures examples/migration/parity/legacy-token.fixtures.json
-```
+## After the gate
 
 After this gate passes, finish the live differential work from Phase 2: replay
 transactions against both deployed builds and compare table bytes, traces,
