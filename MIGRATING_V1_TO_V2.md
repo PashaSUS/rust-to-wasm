@@ -48,6 +48,13 @@ available for read-only transition tooling.
 CDT-compatible indexed table names must be at most 12 characters and may have
 at most 16 secondary indexes; version 2 enforces both rules.
 
+## `Checksum256` secondary keys
+
+CDT stores a 256-bit key as two big-endian 128-bit words. Releases up to
+`f71a764` stored the raw bytes, so lookups by hash did not match C++ contracts
+or RPC queries. Rows written by those releases must be erased with the old
+contract and stored again with the new one. Other key types are not affected.
+
 ## eosio.token-style tables
 
 The canonical `stat` table is scoped by `symbol.code().raw()`, not by the token

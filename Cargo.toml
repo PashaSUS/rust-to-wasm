@@ -11,11 +11,11 @@ members = [
     "examples/contracts/example-hello",
     "examples/contracts/example-events",
     "examples/contracts/example-deferred",
-    "examples/migration/generated-legacy-token",
     "examples/signer/sign-transfer",
     "examples/signer/get-table-rows",
     "examples/signer/custom-action",
 ]
+exclude = ["examples/migration"]
 resolver = "2"
 
 [workspace.package]
