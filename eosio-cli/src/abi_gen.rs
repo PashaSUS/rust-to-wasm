@@ -82,8 +82,36 @@ fn rust_type_to_abi(ty: &syn::Type) -> String {
     }
 }
 
+/// Why an ABI could not be generated.
+#[derive(Debug)]
+pub enum AbiError {
+    /// Two different structs need the same ABI name, so no correct ABI exists.
+    NameClash(String),
+    Other(String),
+}
+
+impl From<String> for AbiError {
+    fn from(message: String) -> Self {
+        AbiError::Other(message)
+    }
+}
+
+impl std::fmt::Display for AbiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AbiError::NameClash(name) => write!(
+                f,
+                "two different structs are both called '{}' in the ABI; rename one of them \
+                 (actions and lower-cased table rows share the same names)",
+                name
+            ),
+            AbiError::Other(message) => f.write_str(message),
+        }
+    }
+}
+
 /// An ABI field.
-#[derive(serde::Serialize, Clone)]
+#[derive(serde::Serialize, Clone, PartialEq)]
 struct AbiField {
     name: String,
     #[serde(rename = "type")]
@@ -447,8 +475,44 @@ fn scan_stmt_for_new_calls(stmt: &syn::Stmt, results: &mut Vec<(String, Option<S
     }
 }
 
+/// Add a struct unless an identical one is already there. Nodes reject an ABI
+/// that lists a struct name twice. Returns whether the struct was added.
+fn add_struct(
+    structs: &mut Vec<AbiStruct>,
+    name: &str,
+    fields: &[AbiField],
+) -> Result<bool, AbiError> {
+    match structs.iter().find(|s| s.name == name) {
+        Some(known) if known.fields == fields => Ok(false),
+        Some(_) => Err(AbiError::NameClash(name.to_string())),
+        None => {
+            structs.push(AbiStruct {
+                name: name.to_string(),
+                base: String::new(),
+                fields: fields.to_vec(),
+            });
+            Ok(true)
+        }
+    }
+}
+
+/// Find the fields of a Rust struct, failing when modules define it differently.
+fn find_struct<'a>(
+    all_structs: &'a [(String, Vec<AbiField>)],
+    name: &str,
+) -> Result<Option<&'a [AbiField]>, AbiError> {
+    let mut matches = all_structs.iter().filter(|(n, _)| n == name);
+    let Some((_, fields)) = matches.next() else {
+        return Ok(None);
+    };
+    if matches.any(|(_, other)| other != fields) {
+        return Err(AbiError::NameClash(name.to_string()));
+    }
+    Ok(Some(fields))
+}
+
 /// Generate ABI JSON from a contract's lib.rs source file.
-pub fn generate_abi(source_path: &Path) -> Result<String, String> {
+pub fn generate_abi(source_path: &Path) -> Result<String, AbiError> {
     let source = std::fs::read_to_string(source_path)
         .map_err(|e| format!("Failed to read {}: {}", source_path.display(), e))?;
 
@@ -518,7 +582,8 @@ pub fn generate_abi(source_path: &Path) -> Result<String, String> {
                             return Err(format!(
                                 "ABI variant {}::{} must contain exactly one unnamed field",
                                 e.ident, variant.ident
-                            ))
+                            )
+                            .into())
                         }
                     }
                 }
@@ -680,19 +745,12 @@ pub fn generate_abi(source_path: &Path) -> Result<String, String> {
     let mut structs: Vec<AbiStruct> = Vec::new();
 
     for action_s in &action_structs {
-        structs.push(action_s.clone());
+        add_struct(&mut structs, &action_s.name, &action_s.fields)?;
     }
 
     for row_name in &table_row_names {
-        let abi_name = row_name.to_lowercase();
-        if !structs.iter().any(|s| s.name == abi_name) {
-            if let Some((_, fields)) = all_structs.iter().find(|(n, _)| n == row_name) {
-                structs.push(AbiStruct {
-                    name: abi_name,
-                    base: String::new(),
-                    fields: fields.clone(),
-                });
-            }
+        if let Some(fields) = find_struct(&all_structs, row_name)? {
+            add_struct(&mut structs, &row_name.to_lowercase(), fields)?;
         }
     }
 
@@ -734,36 +792,18 @@ pub fn generate_abi(source_path: &Path) -> Result<String, String> {
     let mut resolved = true;
     while resolved {
         resolved = false;
-        let mut referenced: Vec<String> = structs
+        let referenced: Vec<String> = structs
             .iter()
-            .flat_map(|s| s.fields.iter())
-            .map(|f| abi_base_type(&f.ty))
+            .flat_map(|s| s.fields.iter().map(|f| &f.ty))
+            .chain(variant_defs.iter().flat_map(|variant| &variant.types))
+            .map(|type_name| abi_base_type(type_name))
             .filter(|t| !primitives.contains(&t.as_str()))
-            .filter(|t| !structs.iter().any(|s| s.name == *t))
             .filter(|t| !variant_defs.iter().any(|variant| variant.name == *t))
             .collect();
-        referenced.extend(
-            variant_defs
-                .iter()
-                .flat_map(|variant| variant.types.iter())
-                .map(|type_name| abi_base_type(type_name))
-                .filter(|type_name| !primitives.contains(&type_name.as_str()))
-                .filter(|type_name| !structs.iter().any(|s| s.name == *type_name))
-                .filter(|type_name| {
-                    !variant_defs
-                        .iter()
-                        .any(|variant| variant.name == *type_name)
-                }),
-        );
         for type_name in &referenced {
             // Look up the original Rust struct (case-sensitive match on PascalCase)
-            if let Some((_, fields)) = all_structs.iter().find(|(n, _)| n == type_name) {
-                structs.push(AbiStruct {
-                    name: type_name.clone(),
-                    base: String::new(),
-                    fields: fields.clone(),
-                });
-                resolved = true;
+            if let Some(fields) = find_struct(&all_structs, type_name)? {
+                resolved |= add_struct(&mut structs, type_name, fields)?;
             }
         }
     }
@@ -797,7 +837,8 @@ pub fn generate_abi(source_path: &Path) -> Result<String, String> {
         action_results,
     };
 
-    serde_json::to_string_pretty(&abi).map_err(|e| format!("Failed to serialize ABI: {}", e))
+    serde_json::to_string_pretty(&abi)
+        .map_err(|e| AbiError::Other(format!("Failed to serialize ABI: {}", e)))
 }
 
 #[cfg(test)]
@@ -869,5 +910,138 @@ mod tests {
             counter["fields"][0],
             serde_json::json!({"name": "value", "type": "uint64"})
         );
+    }
+
+    fn abi_of(label: &str, source: &str) -> Result<serde_json::Value, String> {
+        let path =
+            std::env::temp_dir().join(format!("wax-abi-{}-{}.rs", label, std::process::id()));
+        std::fs::write(&path, source).unwrap();
+        let generated = generate_abi(&path);
+        let _ = std::fs::remove_file(path);
+        generated
+            .map(|json| serde_json::from_str(&json).unwrap())
+            .map_err(|error| error.to_string())
+    }
+
+    fn struct_names(abi: &serde_json::Value) -> Vec<&str> {
+        abi["structs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value["name"].as_str().unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn emits_a_struct_once_however_often_it_is_used() {
+        let abi = abi_of(
+            "once",
+            r#"
+            pub struct Part { pub id: u64 }
+            pub struct Entry { pub part: Part, pub spare: Option<Part> }
+
+            #[derive(TableRow)]
+            pub struct Deck { pub entries: Vec<Entry>, pub extra: Entry }
+
+            #[derive(Pack, Unpack)]
+            pub enum Choice { One(Entry), Many(Vec<Entry>) }
+
+            #[eosio_contract]
+            impl Contract {
+                #[eosio_action]
+                pub fn first(&self, a: Entry, b: Vec<Entry>, c: Choice) {}
+                #[eosio_action]
+                pub fn second(&self, a: Entry, b: Part) {}
+            }
+            "#,
+        )
+        .unwrap();
+        let mut names = struct_names(&abi);
+        names.sort();
+        assert_eq!(names, ["Entry", "Part", "deck", "first", "second"]);
+    }
+
+    #[test]
+    fn shares_an_identical_action_and_row_struct() {
+        let abi = abi_of(
+            "shared",
+            r#"
+            #[derive(TableRow)]
+            pub struct Config { pub owner: Name }
+
+            #[eosio_contract]
+            impl Contract {
+                #[eosio_action]
+                pub fn config(&self, owner: Name) {}
+            }
+            "#,
+        )
+        .unwrap();
+        assert_eq!(struct_names(&abi), ["config"]);
+    }
+
+    #[test]
+    fn rejects_different_structs_with_one_name() {
+        // A table row is emitted in lower case, so it can meet an action's struct.
+        let row_and_action = r#"
+            #[derive(TableRow)]
+            pub struct Config { pub owner: Name, pub fee: u64 }
+
+            #[eosio_contract]
+            impl Contract {
+                #[eosio_action]
+                pub fn config(&self, owner: Name) {}
+            }
+        "#;
+        let two_rows = r#"
+            #[derive(TableRow)]
+            pub struct Config { pub owner: Name }
+            #[derive(TableRow)]
+            pub struct CONFIG { pub fee: u64 }
+        "#;
+        let field_and_action = r#"
+            pub struct config { pub fee: u64 }
+
+            #[eosio_contract]
+            impl Contract {
+                #[eosio_action]
+                pub fn config(&self, owner: Name) {}
+                #[eosio_action]
+                pub fn apply(&self, value: config) {}
+            }
+        "#;
+        for (label, source) in [
+            ("row-action", row_and_action),
+            ("two-rows", two_rows),
+            ("field-action", field_and_action),
+        ] {
+            let error = abi_of(label, source).expect_err(label);
+            assert!(error.contains("'config'"), "{}: {}", label, error);
+        }
+    }
+
+    #[test]
+    fn rejects_same_named_structs_from_two_modules() {
+        let dir = std::env::temp_dir().join(format!("wax-abi-modules-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("other.rs"), "pub struct Entry { pub b: Name }").unwrap();
+        let lib = dir.join("lib.rs");
+        std::fs::write(
+            &lib,
+            r#"
+            mod other;
+            pub struct Entry { pub a: u64 }
+
+            #[eosio_contract]
+            impl Contract {
+                #[eosio_action]
+                pub fn first(&self, a: Entry, b: other::Entry) {}
+            }
+            "#,
+        )
+        .unwrap();
+        let generated = generate_abi(&lib);
+        let _ = std::fs::remove_dir_all(dir);
+        assert!(generated.unwrap_err().to_string().contains("'Entry'"));
     }
 }

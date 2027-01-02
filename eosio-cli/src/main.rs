@@ -219,7 +219,7 @@ fn cmd_build(args: &[String]) {
     // Step 2: Binary rebuild — patches bulk-memory, sign-ext instructions &
     // normalizes call_indirect LEB128 encoding for MVP compliance.
     // Bulk-memory (memory.fill/memory.copy) are replaced with calls to the
-    // memset/memcpy exports provided by eosio-contract, using proper LEB128
+    // memset/memmove exports provided by eosio-contract, using proper LEB128
     // encoding for function indices of any size.
     let pre_rebuild_size = fs::metadata(&wasm_path).map(|m| m.len()).unwrap_or(0);
     match wasm_patch::patch_sign_ext(&wasm_path) {
@@ -341,6 +341,10 @@ fn cmd_build(args: &[String]) {
                     let _ = fs::write(&abi_source, &abi_json);
                     println!("    ABI:  {} (generated)", abi_release.display());
                     abi_found = true;
+                }
+                Err(e @ abi_gen::AbiError::NameClash(_)) => {
+                    eprintln!("Error: ABI generation failed: {}", e);
+                    process::exit(1);
                 }
                 Err(e) => {
                     eprintln!("    WARNING: ABI generation failed: {}", e);

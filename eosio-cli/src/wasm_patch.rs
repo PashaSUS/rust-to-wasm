@@ -1,7 +1,8 @@
 //! WASM post-link patcher that strips post-MVP instructions.
 //!
 //! **Bulk-memory** (`memory.fill`, `memory.copy`): in-place replacement with
-//! calls to `memset`/`memcpy` exports (provided by eosio-contract).
+//! calls to `memset`/`memmove` exports (provided by eosio-contract). `memory.copy` allows
+//! overlapping ranges, so `memcpy` is not a valid replacement.
 //!
 //! **Sign-extension** (`i32.extend8_s`, etc.): binary rebuild replacing each
 //! 1-byte sign-ext opcode with a 6-byte MVP shl/shr_s sequence.
@@ -91,9 +92,9 @@ pub fn patch_sign_ext(wasm_path: &Path) -> Result<(usize, usize, bool), String> 
         return Err("Not a valid WASM file".to_string());
     }
 
-    // Find memset/memcpy export indices for bulk-memory replacement
+    // Find memset/memmove export indices for bulk-memory replacement
     let memset_idx = find_export_func_index(&bytes, "memset");
-    let memcpy_idx = find_export_func_index(&bytes, "memcpy");
+    let memmove_idx = find_export_func_index(&bytes, "memmove");
 
     let mut output = Vec::with_capacity(bytes.len() + 1024);
     output.extend_from_slice(&bytes[0..8]);
@@ -119,7 +120,7 @@ pub fn patch_sign_ext(wasm_path: &Path) -> Result<(usize, usize, bool), String> 
                 &bytes[pos..section_end],
                 &mut new_section,
                 memset_idx,
-                memcpy_idx,
+                memmove_idx,
             )?;
             sign_ext_patched += se;
             bulk_patched += bm;
@@ -149,7 +150,7 @@ fn rewrite_code_section(
     data: &[u8],
     out: &mut Vec<u8>,
     memset_idx: Option<u32>,
-    memcpy_idx: Option<u32>,
+    memmove_idx: Option<u32>,
 ) -> Result<(usize, usize), String> {
     let mut pos = 0;
     let (func_count, cl) = read_leb128(&data[pos..]);
@@ -168,7 +169,7 @@ fn rewrite_code_section(
 
         let mut new_body = Vec::new();
         let (se, bm) =
-            rewrite_func_body(&data[pos..body_end], &mut new_body, memset_idx, memcpy_idx);
+            rewrite_func_body(&data[pos..body_end], &mut new_body, memset_idx, memmove_idx);
         total_se += se;
         total_bm += bm;
         encode_leb128(out, new_body.len() as u32);
@@ -182,7 +183,7 @@ fn rewrite_func_body(
     data: &[u8],
     out: &mut Vec<u8>,
     memset_idx: Option<u32>,
-    memcpy_idx: Option<u32>,
+    memmove_idx: Option<u32>,
 ) -> (usize, usize) {
     let mut pos = 0;
     let mut sign_ext = 0;
@@ -236,11 +237,11 @@ fn rewrite_func_body(
                     encode_leb128(out, memset_idx.unwrap());
                     out.push(WASM_OP_DROP);
                     bulk_mem += 1;
-                } else if sub == 0x0A && memcpy_idx.is_some() {
-                    // memory.copy -> call $memcpy; drop
+                } else if sub == 0x0A && memmove_idx.is_some() {
+                    // memory.copy -> call $memmove; drop
                     pos += sub_len + 2; // skip sub-opcode + 2 reserved bytes
                     out.push(WASM_OP_CALL);
-                    encode_leb128(out, memcpy_idx.unwrap());
+                    encode_leb128(out, memmove_idx.unwrap());
                     out.push(WASM_OP_DROP);
                     bulk_mem += 1;
                 } else {
@@ -649,4 +650,81 @@ pub fn strip_custom_sections(wasm_path: &Path) -> Result<usize, String> {
     }
 
     Ok(stripped)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::patch_sign_ext;
+
+    /// (module (func $f (param i32 i32 i32) memory.copy) ...) where `$f` is
+    /// function 0 and each name in `exports` is a stub, numbered from 1.
+    fn module_with_memory_copy(exports: &[&str]) -> Vec<u8> {
+        let count = exports.len() as u8;
+        let mut wasm = b"\0asm\x01\0\0\0".to_vec();
+        let mut section = |id: u8, body: Vec<u8>| {
+            wasm.extend([id, body.len() as u8]);
+            wasm.extend(body);
+        };
+        // Types: 0 = (i32 i32 i32) -> (), 1 = (i32 i32 i32) -> i32
+        section(
+            1,
+            vec![
+                2, 0x60, 3, 0x7F, 0x7F, 0x7F, 0, 0x60, 3, 0x7F, 0x7F, 0x7F, 1, 0x7F,
+            ],
+        );
+        let mut functions = vec![count + 1, 0];
+        functions.extend(exports.iter().map(|_| 1));
+        section(3, functions);
+        section(5, vec![1, 0, 1]);
+        let mut export_body = vec![count];
+        for (index, name) in exports.iter().enumerate() {
+            export_body.push(name.len() as u8);
+            export_body.extend(name.as_bytes());
+            export_body.extend([0, index as u8 + 1]);
+        }
+        section(7, export_body);
+        let copy = [0, 0x20, 0, 0x20, 1, 0x20, 2, 0xFC, 0x0A, 0, 0, 0x0B];
+        let mut code = vec![count + 1, copy.len() as u8];
+        code.extend(copy);
+        for _ in exports {
+            code.extend([4, 0, 0x20, 0, 0x0B]);
+        }
+        section(10, code);
+        wasm
+    }
+
+    fn patch(label: &str, wasm: &[u8]) -> (usize, Vec<u8>) {
+        let path =
+            std::env::temp_dir().join(format!("wax-patch-{}-{}.wasm", label, std::process::id()));
+        std::fs::write(&path, wasm).unwrap();
+        let (_, bulk, _) = patch_sign_ext(&path).unwrap();
+        let patched = std::fs::read(&path).unwrap();
+        let _ = std::fs::remove_file(path);
+        (bulk, patched)
+    }
+
+    fn contains(bytes: &[u8], needle: &[u8]) -> bool {
+        bytes.windows(needle.len()).any(|window| window == needle)
+    }
+
+    /// `memory.copy` allows overlap (Vec::insert, copy_within, rotate_right),
+    /// which memcpy's forward loop corrupts. Only memmove is equivalent.
+    #[test]
+    fn memory_copy_becomes_memmove() {
+        let wasm = module_with_memory_copy(&["memcpy", "memmove"]);
+        let (bulk, patched) = patch("memmove", &wasm);
+        assert_eq!(bulk, 1);
+        // local.get 2; call 2 (memmove); drop; end
+        assert!(contains(&patched, &[0x20, 2, 0x10, 2, 0x1A, 0x0B]));
+    }
+
+    /// Without memmove the instruction stays, so the MVP check rejects the build
+    /// instead of shipping a contract that corrupts memory.
+    #[test]
+    fn memory_copy_is_not_replaced_by_memcpy() {
+        let wasm = module_with_memory_copy(&["memcpy"]);
+        let (bulk, patched) = patch("memcpy-only", &wasm);
+        assert_eq!(bulk, 0);
+        assert!(contains(&patched, &[0xFC, 0x0A, 0, 0]));
+    }
 }
